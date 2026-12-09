@@ -247,9 +247,17 @@ namespace Emby.Karaoke.Core.Library
 
         private static string BuildSafeFileStem(KaraokeTrack track)
         {
+            string shortId = !string.IsNullOrWhiteSpace(track.TrackId)
+                ? (track.TrackId.Length >= 8 ? track.TrackId.Substring(0, 8) : track.TrackId)
+                : "00000000";
+
+            // Prefix with a unique per-track ID token so files inside any folder never start with
+            // "<ParentFolderName> - ...", which otherwise causes Emby's Multi-Version grouping rule
+            // to collapse multiple songs by the same artist into a single merged library entry.
+            // Emby displays the clean "Artist - Title" name from the companion .nfo <title> element.
             string stem = string.IsNullOrWhiteSpace(track.DiscId)
-                ? $"{track.Artist} - {track.Title}"
-                : $"{track.Artist} - {track.Title} [{track.DiscId}]";
+                ? $"k{shortId}_{track.Artist} - {track.Title}"
+                : $"k{shortId}_{track.Artist} - {track.Title} [{track.DiscId}]";
 
             return SanitizePathSegment(stem, 130);
         }

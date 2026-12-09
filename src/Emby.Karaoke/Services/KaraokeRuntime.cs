@@ -1,17 +1,23 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using Emby.Karaoke.Configuration;
 using Emby.Karaoke.Core.Indexing;
 using Emby.Karaoke.Core.Transcoding;
+using Emby.Karaoke.Tasks;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Plugins;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Events;
 using MediaBrowser.Model.Logging;
+using MediaBrowser.Model.Tasks;
 
 namespace Emby.Karaoke.Services
 {
@@ -20,22 +26,33 @@ namespace Emby.Karaoke.Services
         private readonly IApplicationPaths _appPaths;
         private readonly IFfmpegManager _ffmpegManager;
         private readonly IUserDataManager _userDataManager;
+        private readonly IProviderManager _providerManager;
+        private readonly ILibraryManager _libraryManager;
+        private readonly ITaskManager _taskManager;
         private readonly ILogger _logger;
         private readonly object _initLock = new object();
 
         private KaraokeIndexStore _indexStore;
         private KaraokeTranscodeManager _transcodeManager;
         private bool _userDataHooked;
+        private bool _refreshHooked;
+        private long _lastPluginTriggeredRefreshTicks;
 
         public KaraokeRuntime(
             IApplicationPaths appPaths,
             IFfmpegManager ffmpegManager,
             IUserDataManager userDataManager,
+            IProviderManager providerManager,
+            ILibraryManager libraryManager,
+            ITaskManager taskManager,
             ILogManager logManager)
         {
             _appPaths = appPaths;
             _ffmpegManager = ffmpegManager;
             _userDataManager = userDataManager;
+            _providerManager = providerManager;
+            _libraryManager = libraryManager;
+            _taskManager = taskManager;
             _logger = logManager.GetLogger("Emby.Karaoke");
             Current = this;
         }
@@ -97,6 +114,11 @@ namespace Emby.Karaoke.Services
             return _transcodeManager;
         }
 
+        public void NotifySyncTriggeredRefresh()
+        {
+            Interlocked.Exchange(ref _lastPluginTriggeredRefreshTicks, DateTime.UtcNow.Ticks);
+        }
+
         public void Run()
         {
             EnsureInitialized();
@@ -107,6 +129,12 @@ namespace Emby.Karaoke.Services
                 _userDataHooked = true;
             }
 
+            if (!_refreshHooked && _providerManager != null)
+            {
+                _providerManager.RefreshStarted += OnLibraryRefreshStarted;
+                _refreshHooked = true;
+            }
+
             FfmpegCapabilitiesInfo caps = ResolvedFfmpeg;
             _logger.Info(
                 "[Karaoke] Started v{0}. Indexed tracks: {1}. FFmpeg: '{2}' (CDG mode: {3}, NVENC GPU: {4}).",
@@ -115,6 +143,97 @@ namespace Emby.Karaoke.Services
                 caps.ExecutablePath,
                 caps.SupportsCdgDemuxer ? "native ffmpeg cdg demuxer" : "built-in pure C# CD+G decoder -> Emby FFmpeg pipe",
                 caps.SupportsNvenc ? "available" : "cpu low-priority x264");
+        }
+
+        private void OnLibraryRefreshStarted(object sender, GenericEventArgs<RefreshProgressInfo> e)
+        {
+            try
+            {
+                BaseItem item = e?.Argument?.Item;
+                if (item == null || _taskManager == null)
+                {
+                    return;
+                }
+
+                // Ignore refreshes triggered by our own KaraokeLibrarySyncTask (20s cooldown prevents loops)
+                long lastTicks = Interlocked.Read(ref _lastPluginTriggeredRefreshTicks);
+                if (lastTicks > 0 && (DateTime.UtcNow - new DateTime(lastTicks, DateTimeKind.Utc)).TotalSeconds < 20)
+                {
+                    return;
+                }
+
+                KaraokePluginOptions opts = Plugin.Instance?.GetCurrentOptions();
+                if (opts == null || string.IsNullOrWhiteSpace(opts.ArchivePath))
+                {
+                    return;
+                }
+
+                if (!IsKaraokeLibraryRoot(item, opts))
+                {
+                    return;
+                }
+
+                _logger.Info("[Karaoke] Manual 'Scan Library Files' detected on Karaoke library ('{0}', ID {1}) — queueing Sync Karaoke Library.", item.Name, item.InternalId);
+                Interlocked.Exchange(ref _lastPluginTriggeredRefreshTicks, DateTime.UtcNow.Ticks);
+                _taskManager.QueueIfNotRunning<KaraokeLibrarySyncTask>();
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("[Karaoke] Error handling library refresh hook: {0}", ex.Message);
+            }
+        }
+
+        private bool IsKaraokeLibraryRoot(BaseItem item, KaraokePluginOptions opts)
+        {
+            string mirrorPath = GetEffectiveMirrorPath(opts);
+            if (string.IsNullOrWhiteSpace(mirrorPath))
+            {
+                return false;
+            }
+
+            string normalizedMirror = Path.GetFullPath(mirrorPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            if (!string.IsNullOrWhiteSpace(item.Path))
+            {
+                try
+                {
+                    string normalizedItemPath = Path.GetFullPath(item.Path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if (string.Equals(normalizedItemPath, normalizedMirror, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+                catch
+                {
+                    // Ignore non-filesystem virtual paths
+                }
+            }
+
+            if (_libraryManager != null)
+            {
+                List<VirtualFolderInfo> folders = _libraryManager.GetVirtualFolders();
+                foreach (VirtualFolderInfo vf in folders)
+                {
+                    if (vf.Locations == null)
+                    {
+                        continue;
+                    }
+
+                    bool pointsToMirror = vf.Locations.Any(loc =>
+                        !string.IsNullOrWhiteSpace(loc) &&
+                        Path.GetFullPath(loc).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                            .Equals(normalizedMirror, StringComparison.OrdinalIgnoreCase));
+
+                    if (pointsToMirror &&
+                        long.TryParse(vf.ItemId, NumberStyles.Integer, CultureInfo.InvariantCulture, out long libId) &&
+                        libId == item.InternalId)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private void OnUserDataSaved(object sender, UserDataSaveEventArgs e)
@@ -260,6 +379,12 @@ namespace Emby.Karaoke.Services
             {
                 _userDataManager.UserDataSaved -= OnUserDataSaved;
                 _userDataHooked = false;
+            }
+
+            if (_refreshHooked && _providerManager != null)
+            {
+                _providerManager.RefreshStarted -= OnLibraryRefreshStarted;
+                _refreshHooked = false;
             }
 
             _transcodeManager?.Dispose();

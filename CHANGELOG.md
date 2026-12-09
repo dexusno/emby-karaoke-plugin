@@ -2,6 +2,15 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.1] - 2026-12-10
+### Added
+- **Automatic 'Scan Library Files' Hook**: Clicking **••• → Scan Library Files** on the Karaoke library (from the Emby home screen or Dashboard) now automatically triggers **Sync Karaoke Library** so newly added songs in your archive are picked up without opening Scheduled Tasks manually.
+### Fixed
+- **Fixed Emby Multi-Version Song Collapsing Bug**: Prefixed mirror `.strm`/`.nfo` filenames with a unique per-track ID (`k<8hex>_`) so files inside any folder never start with `<ParentFolderName> - ...`. Previously, Emby's built-in multi-version movie/video grouping rule automatically collapsed multiple songs by the same artist (e.g. all 4 *Gyllene Tider* or *Carola* songs, including `.avi` videos) into a single merged item. Emby still displays the clean UTF-8 `Artist - Title` from each `.nfo` file.
+### Changed
+- **Default Folder Layout → `PreserveSourceFolders`**: Emby's **Folders** view now mirrors your real archive directory structure (`SVENSK01`, `VIDEO`, etc.) by default instead of splitting into one folder per artist (still configurable in Plugin Settings).
+- **Expanded Video Container Support**: Added broad native video container support (`.mp4`, `.mkv`, `.mpg`, `.mpeg`, `.mpe`, `.m2v`, `.avi`, `.divx`, `.xvid`, `.webm`, `.ogv`, `.mov`, `.m4v`, `.3gp`, `.3g2`, `.wmv`, `.asf`, `.flv`, `.f4v`, `.ts`, `.m2ts`, `.mts`, `.vob`, `.rm`, `.rmvb`) — all direct-referenced for native Emby playback with zero plugin transcoding.
+
 ## [1.2.0] - 2026-12-09
 ### Added
 - **Progressive live fragmented MP4 streaming (`ProgressiveFileStream`)**: Uncached CDG+MP3 songs now start streaming within **~1–2 seconds** (as soon as the first fragmented MP4 chunk is written) instead of waiting for the entire song to finish encoding, while promoting the completed MP4 into the shared LRU cache for 8ms replays and full seeking.

@@ -8,7 +8,7 @@ namespace Emby.Karaoke.Configuration
     public sealed class KaraokePluginOptions : EditableOptionsBase
     {
         public static string PluginVersionString =>
-            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.0.0";
+            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.1.0";
 
         public override string EditorTitle => $"Emby Karaoke Settings (v{PluginVersionString})";
 
@@ -48,8 +48,8 @@ namespace Emby.Karaoke.Configuration
         public string StreamBaseUrl { get; set; } = string.Empty;
 
         [DisplayName("Library Folder Layout")]
-        [Description("How songs are organized inside the Karaoke library: ByArtist, ByCategoryAndArtist, or PreserveSourceFolders.")]
-        public MirrorLayoutMode LayoutMode { get; set; } = MirrorLayoutMode.ByArtist;
+        [Description("How songs are organized inside the Karaoke library: PreserveSourceFolders (mirrors your real archive folders, recommended), ByArtist, or ByCategoryAndArtist.")]
+        public MirrorLayoutMode LayoutMode { get; set; } = MirrorLayoutMode.PreserveSourceFolders;
 
         [DisplayName("Normalize 'Last, First' Artist Names")]
         [Description("Converts names such as 'Hollies, The' -> 'The Hollies' and 'Martin, Ricky' -> 'Ricky Martin' while preserving bands like 'Earth, Wind & Fire'.")]
@@ -72,7 +72,7 @@ namespace Emby.Karaoke.Configuration
         public bool IncludeLooseCdg { get; set; } = true;
 
         [DisplayName("Include Karaoke Video Files")]
-        [Description("Index and play native karaoke video files (.mp4, .mkv, .mpg, .mpeg, .avi, .webm, .mov, .m4v, .wmv).")]
+        [Description("Index and direct-play native karaoke video files (.mp4, .mkv, .mpg, .mpeg, .avi, .webm, .mov, .m4v, .wmv, .flv, .ts, .m2ts, .vob, .ogv, .3gp, etc.) without plugin transcoding.")]
         public bool IncludeVideos { get; set; } = true;
 
         [DisplayName("Validate Zip Contents During Scan")]

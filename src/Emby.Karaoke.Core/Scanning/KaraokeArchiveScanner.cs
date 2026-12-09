@@ -24,7 +24,14 @@ namespace Emby.Karaoke.Core.Scanning
     {
         public static readonly HashSet<string> SupportedVideoExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            ".mp4", ".mkv", ".mpg", ".mpeg", ".avi", ".webm", ".mov", ".m4v", ".wmv"
+            ".mp4", ".mkv", ".mpg", ".mpeg", ".mpe", ".m2v",
+            ".avi", ".divx", ".xvid",
+            ".webm", ".ogv",
+            ".mov", ".m4v", ".3gp", ".3g2",
+            ".wmv", ".asf",
+            ".flv", ".f4v",
+            ".ts", ".m2ts", ".mts", ".vob",
+            ".rm", ".rmvb"
         };
 
         public static readonly string[] SupportedCompanionAudioExtensions =

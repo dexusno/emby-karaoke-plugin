@@ -176,6 +176,7 @@ namespace Emby.Karaoke.Tasks
                     IsAutomated = true
                 };
 
+                runtime.NotifySyncTriggeredRefresh();
                 _providerManager.QueueRefresh(karaokeLibraryId.Value, refreshOptions, RefreshPriority.Normal);
             }
             else if (written > 0 || removed > 0)
