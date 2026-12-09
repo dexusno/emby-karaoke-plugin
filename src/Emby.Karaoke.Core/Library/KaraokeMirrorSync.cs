@@ -1,0 +1,338 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Xml.Linq;
+using Emby.Karaoke.Core.Models;
+using Emby.Karaoke.Core.Security;
+
+namespace Emby.Karaoke.Core.Library
+{
+    public sealed class KaraokeMirrorSync
+    {
+        private static readonly HashSet<char> InvalidFileNameChars = new HashSet<char>(
+            Path.GetInvalidFileNameChars().Concat(new[] { ':', '*', '?', '"', '<', '>', '|', '/', '\\' }));
+
+        private static readonly HashSet<string> WindowsReservedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+
+        public (int Written, int Unchanged, int Removed) Sync(
+            IReadOnlyList<KaraokeTrack> tracks,
+            MirrorSyncOptions options,
+            Action<double> progressCallback = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (options == null)
+            {
+                throw new ArgumentNullException(nameof(options));
+            }
+
+            if (string.IsNullOrWhiteSpace(options.MirrorRootPath))
+            {
+                throw new ArgumentException("MirrorRootPath must be configured.", nameof(options));
+            }
+
+            string mirrorRoot = Path.GetFullPath(options.MirrorRootPath);
+            Directory.CreateDirectory(mirrorRoot);
+
+            string baseUrl = (options.StreamBaseUrl ?? string.Empty).Trim().TrimEnd('/');
+
+            var expectedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var usedBasePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            int written = 0;
+            int unchanged = 0;
+            int total = tracks.Count;
+
+            for (int i = 0; i < total; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                KaraokeTrack track = tracks[i];
+
+                if (progressCallback != null && total > 0 && (i % 250 == 0 || i == total - 1))
+                {
+                    progressCallback((double)(i + 1) / total);
+                }
+
+                string folderPath = BuildTargetFolder(mirrorRoot, track, options.LayoutMode);
+                string fileStem = BuildSafeFileStem(track);
+                string basePath = Path.Combine(folderPath, fileStem);
+
+                if (!usedBasePaths.Add(basePath))
+                {
+                    string shortId = track.TrackId.Length >= 6 ? track.TrackId.Substring(0, 6) : track.TrackId;
+                    basePath = Path.Combine(folderPath, $"{fileStem} ({shortId})");
+                    usedBasePaths.Add(basePath);
+                }
+
+                string strmPath = basePath + ".strm";
+                string nfoPath = basePath + ".nfo";
+
+                string strmContent = BuildStrmContent(track, baseUrl, options.StreamTokenSecret);
+                expectedFiles.Add(strmPath);
+
+                if (WriteIfChanged(strmPath, strmContent))
+                {
+                    written++;
+                }
+                else
+                {
+                    unchanged++;
+                }
+
+                if (options.WriteNfoFiles)
+                {
+                    expectedFiles.Add(nfoPath);
+                    string nfoContent = BuildNfoContent(track, options.IncludeKaraokeLabelInTitle);
+                    if (WriteIfChanged(nfoPath, nfoContent))
+                    {
+                        written++;
+                    }
+                    else
+                    {
+                        unchanged++;
+                    }
+                }
+            }
+
+            int removed = PruneOrphans(mirrorRoot, expectedFiles, cancellationToken);
+            return (written, unchanged, removed);
+        }
+
+        public static string BuildStrmContent(KaraokeTrack track, string streamBaseUrl, string streamTokenSecret)
+        {
+            if (track.MediaKind == KaraokeMediaKind.Video)
+            {
+                // Emby natively reads local/UNC file paths inside .strm files and handles Direct Play or Premiere transcoding.
+                return track.SourcePath;
+            }
+
+            string normalizedBase = (streamBaseUrl ?? string.Empty).Trim().TrimEnd('/');
+            if (normalizedBase.EndsWith("/emby", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedBase = normalizedBase.Substring(0, normalizedBase.Length - 5);
+            }
+
+            string token = StreamTokenService.ComputeToken(streamTokenSecret, track.TrackId);
+            string query = string.IsNullOrEmpty(token) ? string.Empty : $"?token={token}";
+            return $"{normalizedBase}/emby/Karaoke/Stream/{track.TrackId}.mp4{query}";
+        }
+
+        public static string BuildNfoContent(KaraokeTrack track, bool includeKaraokeLabelInTitle)
+        {
+            string displayTitle = $"{track.Artist} - {track.Title}";
+            if (includeKaraokeLabelInTitle)
+            {
+                displayTitle += " [Karaoke]";
+            }
+
+            string formatTag = track.MediaKind == KaraokeMediaKind.Video ? "Karaoke Video" : "CDG";
+            string formatLabel = track.MediaKind == KaraokeMediaKind.Video ? "Video" : "CD+G";
+
+            var plotParts = new List<string>
+            {
+                $"Karaoke ({formatLabel})",
+                $"Artist: {track.Artist}",
+                $"Song: {track.Title}"
+            };
+
+            if (!string.IsNullOrWhiteSpace(track.DiscId))
+            {
+                plotParts.Add($"Disc: {track.DiscId}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(track.Category))
+            {
+                plotParts.Add($"Collection: {track.Category}");
+            }
+
+            var root = new XElement("movie",
+                new XElement("title", displayTitle),
+                new XElement("sorttitle", displayTitle),
+                new XElement("plot", string.Join(" | ", plotParts)),
+                new XElement("tagline", string.IsNullOrWhiteSpace(track.DiscId) ? track.Artist : $"{track.Artist} — {track.DiscId}"),
+                new XElement("genre", "Karaoke"),
+                new XElement("tag", "Karaoke"),
+                new XElement("tag", formatTag));
+
+            if (!string.IsNullOrWhiteSpace(track.Category))
+            {
+                root.Add(new XElement("tag", track.Category));
+            }
+
+            root.Add(
+                new XElement("uniqueid",
+                    new XAttribute("type", "karaokeid"),
+                    new XAttribute("default", "true"),
+                    track.TrackId),
+                new XElement("lockdata", "true"));
+
+            var doc = new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
+            using var ms = new MemoryStream();
+            using (var writer = new StreamWriter(ms, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            {
+                doc.Save(writer);
+            }
+
+            return Encoding.UTF8.GetString(ms.ToArray());
+        }
+
+        public static string SanitizePathSegment(string input, int maxLength = 100)
+        {
+            if (string.IsNullOrWhiteSpace(input))
+            {
+                return "Unknown";
+            }
+
+            var sb = new StringBuilder(input.Length);
+            foreach (char c in input.Trim())
+            {
+                sb.Append(InvalidFileNameChars.Contains(c) ? '_' : c);
+            }
+
+            string cleaned = sb.ToString().Trim().TrimEnd('.');
+            if (cleaned.Length > maxLength)
+            {
+                cleaned = cleaned.Substring(0, maxLength).TrimEnd(' ', '.');
+            }
+
+            if (string.IsNullOrWhiteSpace(cleaned))
+            {
+                cleaned = "Unknown";
+            }
+
+            if (WindowsReservedNames.Contains(cleaned))
+            {
+                cleaned = "_" + cleaned;
+            }
+
+            return cleaned;
+        }
+
+        private static string BuildTargetFolder(string mirrorRoot, KaraokeTrack track, MirrorLayoutMode layoutMode)
+        {
+            switch (layoutMode)
+            {
+                case MirrorLayoutMode.ByCategoryAndArtist:
+                    string category = string.IsNullOrWhiteSpace(track.Category) ? "General" : SanitizePathSegment(track.Category, 60);
+                    return Path.Combine(mirrorRoot, category, SanitizePathSegment(track.Artist, 80));
+
+                case MirrorLayoutMode.PreserveSourceFolders:
+                    string relDir = Path.GetDirectoryName(track.RelativePath);
+                    if (string.IsNullOrWhiteSpace(relDir))
+                    {
+                        return mirrorRoot;
+                    }
+
+                    string[] segments = relDir.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar, '/' }, StringSplitOptions.RemoveEmptyEntries);
+                    string path = mirrorRoot;
+                    foreach (string seg in segments)
+                    {
+                        path = Path.Combine(path, SanitizePathSegment(seg, 80));
+                    }
+
+                    return path;
+
+                case MirrorLayoutMode.ByArtist:
+                default:
+                    return Path.Combine(mirrorRoot, SanitizePathSegment(track.Artist, 80));
+            }
+        }
+
+        private static string BuildSafeFileStem(KaraokeTrack track)
+        {
+            string stem = string.IsNullOrWhiteSpace(track.DiscId)
+                ? $"{track.Artist} - {track.Title}"
+                : $"{track.Artist} - {track.Title} [{track.DiscId}]";
+
+            return SanitizePathSegment(stem, 130);
+        }
+
+        private static bool WriteIfChanged(string path, string content)
+        {
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            if (File.Exists(path))
+            {
+                try
+                {
+                    string existing = File.ReadAllText(path, Encoding.UTF8);
+                    if (string.Equals(existing, content, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                }
+                catch
+                {
+                    // Rewrite if unreadable
+                }
+            }
+
+            File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            return true;
+        }
+
+        private static int PruneOrphans(string mirrorRoot, HashSet<string> expectedFiles, CancellationToken cancellationToken)
+        {
+            int removed = 0;
+
+            foreach (string file in Directory.EnumerateFiles(mirrorRoot, "*", SearchOption.AllDirectories))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string ext = Path.GetExtension(file);
+                if (!ext.Equals(".strm", StringComparison.OrdinalIgnoreCase) &&
+                    !ext.Equals(".nfo", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!expectedFiles.Contains(file))
+                {
+                    try
+                    {
+                        File.Delete(file);
+                        removed++;
+                    }
+                    catch
+                    {
+                        // Ignore transient file locks
+                    }
+                }
+            }
+
+            // Clean up empty directories bottom-up
+            var dirs = Directory.EnumerateDirectories(mirrorRoot, "*", SearchOption.AllDirectories)
+                .OrderByDescending(d => d.Length)
+                .ToList();
+
+            foreach (string dir in dirs)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    if (!Directory.EnumerateFileSystemEntries(dir).Any())
+                    {
+                        Directory.Delete(dir);
+                    }
+                }
+                catch
+                {
+                    // Ignore transient locks
+                }
+            }
+
+            return removed;
+        }
+    }
+}

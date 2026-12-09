@@ -1,0 +1,35 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Emby.Karaoke</AssemblyName>
+    <RootNamespace>Emby.Karaoke</RootNamespace>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>Emby Karaoke</Product>
+    <Description>Play zipped CDG+MP3 and video karaoke archives natively across all Emby clients using a dedicated Home Videos library.</Description>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MediaBrowser.Server.Core" Version="4.10.0.24-beta2">
+      <PrivateAssets>all</PrivateAssets>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <PackageReference Include="System.Memory" Version="4.6.0">
+      <PrivateAssets>all</PrivateAssets>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- Compile Core directly into the single drop-in Emby.Karaoke.dll so Emby only needs one plugin assembly. -->
+  <ItemGroup>
+    <Compile Include="..\Emby.Karaoke.Core\**\*.cs" Exclude="..\Emby.Karaoke.Core\obj\**;..\Emby.Karaoke.Core\bin\**" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="thumb.png" Condition="Exists('thumb.png')" />
+  </ItemGroup>
+
+</Project>

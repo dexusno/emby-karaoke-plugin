@@ -1,0 +1,132 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Emby.Karaoke.Core.Models;
+using Emby.Karaoke.Core.Transcoding;
+using Xunit;
+
+namespace Emby.Karaoke.Tests
+{
+    public class KaraokeTranscodeManagerTests : IDisposable
+    {
+        private readonly string _cacheDir;
+
+        public KaraokeTranscodeManagerTests()
+        {
+            _cacheDir = Path.Combine(Path.GetTempPath(), "emby_karaoke_cache_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_cacheDir);
+        }
+
+        [Fact]
+        public void BuildFfmpegArguments_UsesInvariantDecimalFormatUnderNorwegianLocale()
+        {
+            var prev = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("nb-NO");
+                var opts = new TranscodeOptions
+                {
+                    CdgSyncOffsetSeconds = 0.5,
+                    OutputWidth = 1280,
+                    OutputHeight = 720,
+                    FrameRate = 30,
+                    Crf = 23,
+                    AudioBitrateKbps = 192,
+                    VideoPreset = "ultrafast"
+                };
+
+                string args = KaraokeTranscodeManager.BuildFfmpegArguments("in.cdg", "in.mp3", "out.mp4", opts);
+                Assert.Contains("-itsoffset 0.5 ", args);
+                Assert.DoesNotContain("-itsoffset 0,5", args);
+                Assert.Contains("scale=1280:720:flags=neighbor", args);
+                Assert.Contains("-movflags +faststart", args);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = prev;
+            }
+        }
+
+        [Fact]
+        public void EvictCacheToByteLimit_DeletesOldestFilesFirst()
+        {
+            string oldFile = Path.Combine(_cacheDir, "old.mp4");
+            string midFile = Path.Combine(_cacheDir, "mid.mp4");
+            string newFile = Path.Combine(_cacheDir, "new.mp4");
+
+            File.WriteAllBytes(oldFile, new byte[4000]);
+            File.WriteAllBytes(midFile, new byte[4000]);
+            File.WriteAllBytes(newFile, new byte[4000]);
+
+            File.SetLastWriteTimeUtc(oldFile, DateTime.UtcNow.AddMinutes(-30));
+            File.SetLastWriteTimeUtc(midFile, DateTime.UtcNow.AddMinutes(-15));
+            File.SetLastWriteTimeUtc(newFile, DateTime.UtcNow);
+
+            using var mgr = new KaraokeTranscodeManager(() => new TranscodeOptions { CacheDirectory = _cacheDir });
+            int deleted = mgr.EvictCacheToByteLimit(_cacheDir, maxBytes: 5000);
+
+            Assert.Equal(2, deleted);
+            Assert.False(File.Exists(oldFile));
+            Assert.False(File.Exists(midFile));
+            Assert.True(File.Exists(newFile));
+        }
+
+        [Fact]
+        public async Task GetOrTranscodeMp4Async_RealCdgZip_DeduplicatesConcurrentRequestsAndCaches()
+        {
+            string sampleZip = @"M:\CDG\Main\All Hits\AH2000\AH2000-05 - The Hollies - Long Cool Woman In A Black Dress.zip";
+            string ffmpeg = FfmpegResolver.ResolveFfmpegWithCdgSupport(null, null);
+            if (!File.Exists(sampleZip) || !FfmpegResolver.SupportsCdgDemuxer(ffmpeg))
+            {
+                return;
+            }
+
+            var track = new KaraokeTrack
+            {
+                TrackId = "test_hollies_001",
+                DiscId = "AH2000-05",
+                Artist = "The Hollies",
+                Title = "Long Cool Woman In A Black Dress",
+                SourcePath = sampleZip,
+                MediaKind = KaraokeMediaKind.ZipCdgMp3,
+                LastWriteUtcTicks = File.GetLastWriteTimeUtc(sampleZip).Ticks
+            };
+
+            using var mgr = new KaraokeTranscodeManager(() => new TranscodeOptions
+            {
+                FfmpegExecutablePath = ffmpeg,
+                CacheDirectory = _cacheDir,
+                MaxConcurrentEncodes = 2,
+                OutputWidth = 640,
+                OutputHeight = 480,
+                FrameRate = 30,
+                VideoPreset = "ultrafast"
+            });
+
+            // Fire 3 concurrent requests for the same uncached track -> must execute FFmpeg ONLY ONCE!
+            Task<string>[] concurrent = Enumerable.Range(0, 3)
+                .Select(_ => mgr.GetOrTranscodeMp4Async(track, CancellationToken.None))
+                .ToArray();
+
+            string[] paths = await Task.WhenAll(concurrent);
+
+            Assert.All(paths, p => Assert.Equal(paths[0], p));
+            Assert.True(File.Exists(paths[0]));
+            Assert.True(new FileInfo(paths[0]).Length > 100_000);
+            Assert.Equal(1, mgr.TranscodeExecutions);
+
+            // Subsequent request must be an instant cache hit (still 1 execution)
+            string cachedPath = await mgr.GetOrTranscodeMp4Async(track, CancellationToken.None);
+            Assert.Equal(paths[0], cachedPath);
+            Assert.Equal(1, mgr.TranscodeExecutions);
+        }
+
+        public void Dispose()
+        {
+            try { if (Directory.Exists(_cacheDir)) Directory.Delete(_cacheDir, true); } catch { }
+        }
+    }
+}
