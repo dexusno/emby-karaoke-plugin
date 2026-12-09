@@ -79,6 +79,25 @@ namespace Emby.Karaoke.Services
                 throw new ResourceNotFoundException($"Karaoke track '{request.TrackId}' was not found in the index.");
             }
 
+            if (isHeadRequest)
+            {
+                string cachedPath = runtime.GetTranscodeManager().TryGetCachedMp4Path(track);
+                if (!string.IsNullOrEmpty(cachedPath))
+                {
+                    return await _httpResultFactory.GetStaticFileResult(Request, new StaticFileResultOptions
+                    {
+                        Path = cachedPath,
+                        ContentType = "video/mp4",
+                        SupportsRangeRequests = true,
+                        FileShare = FileShareMode.Read,
+                        IsHeadRequest = true
+                    }).ConfigureAwait(false);
+                }
+
+                // Never trigger an FFmpeg transcode on a probe/HEAD check for an uncached track.
+                return _httpResultFactory.GetResult(Request, ReadOnlyMemory<byte>.Empty, "video/mp4", null);
+            }
+
             string mp4Path = await runtime.GetTranscodeManager()
                 .GetOrTranscodeMp4Async(track, CancellationToken.None)
                 .ConfigureAwait(false);
@@ -89,7 +108,7 @@ namespace Emby.Karaoke.Services
                 ContentType = "video/mp4",
                 SupportsRangeRequests = true,
                 FileShare = FileShareMode.Read,
-                IsHeadRequest = isHeadRequest
+                IsHeadRequest = false
             };
 
             return await _httpResultFactory.GetStaticFileResult(Request, fileOptions).ConfigureAwait(false);

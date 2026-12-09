@@ -44,6 +44,34 @@ namespace Emby.Karaoke.Core.Transcoding
 
         public int TranscodeExecutions { get; private set; }
 
+        public string TryGetCachedMp4Path(KaraokeTrack track)
+        {
+            if (track == null)
+            {
+                return null;
+            }
+
+            if (track.MediaKind == KaraokeMediaKind.Video)
+            {
+                return File.Exists(track.SourcePath) ? track.SourcePath : null;
+            }
+
+            TranscodeOptions options = _optionsProvider();
+            if (string.IsNullOrWhiteSpace(options.CacheDirectory))
+            {
+                return null;
+            }
+
+            string cachePath = GetCacheFilePath(options, track);
+            if (IsCacheValid(cachePath, track.LastWriteUtcTicks))
+            {
+                TouchLruTimestamp(cachePath);
+                return cachePath;
+            }
+
+            return null;
+        }
+
         public async Task<string> GetOrTranscodeMp4Async(KaraokeTrack track, CancellationToken cancellationToken = default)
         {
             if (track == null)

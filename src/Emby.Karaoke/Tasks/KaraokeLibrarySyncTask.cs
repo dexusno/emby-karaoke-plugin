@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -10,9 +11,12 @@ using Emby.Karaoke.Core.Models;
 using Emby.Karaoke.Core.Scanning;
 using Emby.Karaoke.Services;
 using MediaBrowser.Controller;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Logging;
 using MediaBrowser.Model.Tasks;
 
@@ -21,15 +25,21 @@ namespace Emby.Karaoke.Tasks
     public sealed class KaraokeLibrarySyncTask : IScheduledTask
     {
         private readonly ILibraryManager _libraryManager;
+        private readonly IProviderManager _providerManager;
+        private readonly IFileSystem _fileSystem;
         private readonly IServerApplicationHost _serverApplicationHost;
         private readonly ILogger _logger;
 
         public KaraokeLibrarySyncTask(
             ILibraryManager libraryManager,
+            IProviderManager providerManager,
+            IFileSystem fileSystem,
             IServerApplicationHost serverApplicationHost,
             ILogManager logManager)
         {
             _libraryManager = libraryManager;
+            _providerManager = providerManager;
+            _fileSystem = fileSystem;
             _serverApplicationHost = serverApplicationHost;
             _logger = logManager.GetLogger("Emby.Karaoke.Sync");
         }
@@ -39,7 +49,7 @@ namespace Emby.Karaoke.Tasks
         public string Key => "EmbyKaraokeLibrarySync";
 
         public string Description =>
-            "Scans your configured karaoke archive (zipped CDG+MP3, loose CDG+MP3, and video files), updates the lightweight Home Videos mirror (.strm + .nfo), and triggers an Emby library refresh when changes occur.";
+            "Scans your configured karaoke archive (zipped CDG+MP3, loose CDG+MP3, and video files), updates the lightweight Home Videos mirror (.strm + .nfo), and refreshes only the Karaoke library.";
 
         public string Category => "Karaoke";
 
@@ -124,10 +134,13 @@ namespace Emby.Karaoke.Tasks
                 p => progress?.Report(50 + (p * 35.0)),
                 cancellationToken);
 
+            long? karaokeLibraryId = FindKaraokeLibraryId(mirrorPath);
             bool libraryCreated = false;
-            if (options.AutoCreateHomeVideosLibrary)
+
+            if (!karaokeLibraryId.HasValue && options.AutoCreateHomeVideosLibrary)
             {
-                libraryCreated = EnsureHomeVideosLibraryExists(options.LibraryName, mirrorPath);
+                karaokeLibraryId = CreateHomeVideosLibrary(options.LibraryName, mirrorPath);
+                libraryCreated = karaokeLibraryId.HasValue;
             }
 
             int zipCount = tracks.Count(t => t.MediaKind == KaraokeMediaKind.ZipCdgMp3);
@@ -146,12 +159,28 @@ namespace Emby.Karaoke.Tasks
                 unchanged,
                 removed);
 
-            if ((written > 0 || removed > 0) && !libraryCreated)
+            if ((written > 0 || removed > 0 || libraryCreated) && karaokeLibraryId.HasValue)
             {
-                _logger.Info("[Karaoke] Triggering Emby library scan to pick up {0} written and {1} removed karaoke mirror entries.", written, removed);
-                await _libraryManager.ValidateMediaLibrary(
-                    new Progress<double>(p => progress?.Report(85 + (p * 0.15))),
-                    cancellationToken).ConfigureAwait(false);
+                _logger.Info(
+                    "[Karaoke] Queueing targeted refresh for Karaoke library ID {0} only (remote probing and thumbnail extraction disabled).",
+                    karaokeLibraryId.Value);
+
+                var refreshOptions = new MetadataRefreshOptions(_fileSystem)
+                {
+                    Recursive = true,
+                    EnableRemoteContentProbe = false,
+                    EnableThumbnailImageExtraction = false,
+                    EnableSubtitleDownloading = false,
+                    MetadataRefreshMode = MetadataRefreshMode.Default,
+                    ImageRefreshMode = MetadataRefreshMode.ValidationOnly,
+                    IsAutomated = true
+                };
+
+                _providerManager.QueueRefresh(karaokeLibraryId.Value, refreshOptions, RefreshPriority.Normal);
+            }
+            else if (written > 0 || removed > 0)
+            {
+                _logger.Warn("[Karaoke] Mirror updated ({0} written, {1} removed), but no Emby library is pointed at '{2}' yet. Create a Home Videos library pointing there or enable Auto-Create.", written, removed, mirrorPath);
             }
 
             progress?.Report(100);
@@ -180,24 +209,37 @@ namespace Emby.Karaoke.Tasks
             return $"http://127.0.0.1:{_serverApplicationHost.HttpPort}";
         }
 
-        private bool EnsureHomeVideosLibraryExists(string libraryName, string mirrorPath)
+        private long? FindKaraokeLibraryId(string mirrorPath)
         {
             string normalizedTarget = Path.GetFullPath(mirrorPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             List<VirtualFolderInfo> folders = _libraryManager.GetVirtualFolders();
 
-            bool alreadyConfigured = folders.Any(vf =>
-                vf.Locations != null &&
-                vf.Locations.Any(loc =>
+            foreach (VirtualFolderInfo vf in folders)
+            {
+                if (vf.Locations == null)
+                {
+                    continue;
+                }
+
+                bool matches = vf.Locations.Any(loc =>
                     !string.IsNullOrWhiteSpace(loc) &&
                     Path.GetFullPath(loc).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                        .Equals(normalizedTarget, StringComparison.OrdinalIgnoreCase)));
+                        .Equals(normalizedTarget, StringComparison.OrdinalIgnoreCase));
 
-            if (alreadyConfigured)
-            {
-                return false;
+                if (matches && long.TryParse(vf.ItemId, NumberStyles.Integer, CultureInfo.InvariantCulture, out long id))
+                {
+                    return id;
+                }
             }
 
+            return null;
+        }
+
+        private long? CreateHomeVideosLibrary(string libraryName, string mirrorPath)
+        {
+            string normalizedTarget = Path.GetFullPath(mirrorPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string name = string.IsNullOrWhiteSpace(libraryName) ? "Karaoke" : libraryName.Trim();
+
             var libraryOptions = new LibraryOptions
             {
                 ContentType = CollectionType.HomeVideos.ToString(),
@@ -205,15 +247,31 @@ namespace Emby.Karaoke.Tasks
                 EnablePhotos = false,
                 EnableRealtimeMonitor = false,
                 EnableChapterImageExtraction = false,
+                ExtractChapterImagesDuringLibraryScan = false,
+                SaveLocalThumbnailSets = false,
+                ThumbnailImagesIntervalSeconds = 0,
+                AutoGenerateChapters = false,
+                DownloadImagesInAdvance = false,
                 EnableMarkerDetection = false,
                 EnableMarkerDetectionDuringLibraryScan = false,
                 SaveLocalMetadata = false,
-                MetadataSavers = Array.Empty<string>()
+                MetadataSavers = Array.Empty<string>(),
+                TypeOptions = new[]
+                {
+                    new TypeOptions
+                    {
+                        Type = "Video",
+                        MetadataFetchers = Array.Empty<string>(),
+                        MetadataFetcherOrder = Array.Empty<string>(),
+                        ImageFetchers = Array.Empty<string>(),
+                        ImageFetcherOrder = Array.Empty<string>()
+                    }
+                }
             };
 
-            _logger.Info("[Karaoke] Auto-creating Emby 'Home Videos' library '{0}' at '{1}'.", name, normalizedTarget);
-            _libraryManager.AddVirtualFolder(name, libraryOptions, refreshLibrary: true);
-            return true;
+            _logger.Info("[Karaoke] Auto-creating Emby 'Home Videos' library '{0}' at '{1}' (thumbnails/screen grabber disabled).", name, normalizedTarget);
+            CollectionFolder created = _libraryManager.AddVirtualFolder(name, libraryOptions, refreshLibrary: false);
+            return created?.InternalId ?? FindKaraokeLibraryId(mirrorPath);
         }
     }
 }
