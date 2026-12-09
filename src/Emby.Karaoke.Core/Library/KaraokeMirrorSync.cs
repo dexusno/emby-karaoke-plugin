@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Xml.Linq;
 using Emby.Karaoke.Core.Models;
 using Emby.Karaoke.Core.Security;
@@ -45,22 +47,20 @@ namespace Emby.Karaoke.Core.Library
 
             var expectedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var usedBasePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var distinctFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var workItems = new List<(KaraokeTrack Track, string StrmPath, string NfoPath)>(tracks.Count);
 
-            int written = 0;
-            int unchanged = 0;
             int total = tracks.Count;
 
+            // Phase 1: deterministically compute all target paths & distinct directories (in memory, instant)
             for (int i = 0; i < total; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 KaraokeTrack track = tracks[i];
 
-                if (progressCallback != null && total > 0 && (i % 250 == 0 || i == total - 1))
-                {
-                    progressCallback((double)(i + 1) / total);
-                }
-
                 string folderPath = BuildTargetFolder(mirrorRoot, track, options.LayoutMode);
+                distinctFolders.Add(folderPath);
+
                 string fileStem = BuildSafeFileStem(track);
                 string basePath = Path.Combine(folderPath, fileStem);
 
@@ -74,32 +74,66 @@ namespace Emby.Karaoke.Core.Library
                 string strmPath = basePath + ".strm";
                 string nfoPath = basePath + ".nfo";
 
-                string strmContent = BuildStrmContent(track, baseUrl, options.StreamTokenSecret);
                 expectedFiles.Add(strmPath);
-
-                if (WriteIfChanged(strmPath, strmContent))
+                if (options.WriteNfoFiles)
                 {
-                    written++;
+                    expectedFiles.Add(nfoPath);
+                }
+
+                workItems.Add((track, strmPath, nfoPath));
+            }
+
+            var parallelOptions = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Max(1, Math.Min(8, Environment.ProcessorCount)),
+                CancellationToken = cancellationToken
+            };
+
+            // Phase 2: ensure all target folders exist BEFORE writing files in parallel (zero directory race)
+            Parallel.ForEach(distinctFolders, parallelOptions, folder =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Directory.CreateDirectory(folder);
+            });
+
+            // Phase 3: write/verify .strm and .nfo files in parallel with byte-length fast path
+            int written = 0;
+            int unchanged = 0;
+            int processed = 0;
+
+            Parallel.ForEach(workItems, parallelOptions, item =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string strmContent = BuildStrmContent(item.Track, baseUrl, options.StreamTokenSecret);
+                if (WriteIfChanged(item.StrmPath, strmContent))
+                {
+                    Interlocked.Increment(ref written);
                 }
                 else
                 {
-                    unchanged++;
+                    Interlocked.Increment(ref unchanged);
                 }
 
                 if (options.WriteNfoFiles)
                 {
-                    expectedFiles.Add(nfoPath);
-                    string nfoContent = BuildNfoContent(track, options.IncludeKaraokeLabelInTitle);
-                    if (WriteIfChanged(nfoPath, nfoContent))
+                    string nfoContent = BuildNfoContent(item.Track, options.IncludeKaraokeLabelInTitle, options.IndexArtistsAsPeople);
+                    if (WriteIfChanged(item.NfoPath, nfoContent))
                     {
-                        written++;
+                        Interlocked.Increment(ref written);
                     }
                     else
                     {
-                        unchanged++;
+                        Interlocked.Increment(ref unchanged);
                     }
                 }
-            }
+
+                int done = Interlocked.Increment(ref processed);
+                if (progressCallback != null && total > 0 && (done % 250 == 0 || done == total))
+                {
+                    progressCallback((double)done / total);
+                }
+            });
 
             int removed = PruneOrphans(mirrorRoot, expectedFiles, cancellationToken);
             return (written, unchanged, removed);
@@ -124,7 +158,7 @@ namespace Emby.Karaoke.Core.Library
             return $"{normalizedBase}/emby/Karaoke/Stream/{track.TrackId}.mp4{query}";
         }
 
-        public static string BuildNfoContent(KaraokeTrack track, bool includeKaraokeLabelInTitle)
+        public static string BuildNfoContent(KaraokeTrack track, bool includeKaraokeLabelInTitle, bool indexArtistsAsPeople = false)
         {
             string displayTitle = $"{track.Artist} - {track.Title}";
             if (includeKaraokeLabelInTitle)
@@ -155,11 +189,20 @@ namespace Emby.Karaoke.Core.Library
             var root = new XElement("movie",
                 new XElement("title", displayTitle),
                 new XElement("sorttitle", displayTitle),
+                new XElement("artist", track.Artist),
                 new XElement("plot", string.Join(" | ", plotParts)),
                 new XElement("tagline", string.IsNullOrWhiteSpace(track.DiscId) ? track.Artist : $"{track.Artist} — {track.DiscId}"),
                 new XElement("genre", "Karaoke"),
                 new XElement("tag", "Karaoke"),
                 new XElement("tag", formatTag));
+
+            if (indexArtistsAsPeople && !string.IsNullOrWhiteSpace(track.Artist) && !string.Equals(track.Artist, "Unknown Artist", StringComparison.OrdinalIgnoreCase))
+            {
+                root.Add(new XElement("actor",
+                    new XElement("name", track.Artist),
+                    new XElement("role", "Karaoke Artist"),
+                    new XElement("type", "Actor")));
+            }
 
             if (!string.IsNullOrWhiteSpace(track.Category))
             {
@@ -262,22 +305,24 @@ namespace Emby.Karaoke.Core.Library
             return SanitizePathSegment(stem, 130);
         }
 
+        private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
         private static bool WriteIfChanged(string path, string content)
         {
-            string dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
+            byte[] expectedBytes = Utf8NoBom.GetBytes(content);
 
             if (File.Exists(path))
             {
                 try
                 {
-                    string existing = File.ReadAllText(path, Encoding.UTF8);
-                    if (string.Equals(existing, content, StringComparison.Ordinal))
+                    var fi = new FileInfo(path);
+                    if (fi.Length == expectedBytes.Length)
                     {
-                        return false;
+                        byte[] existingBytes = File.ReadAllBytes(path);
+                        if (BytesEqual(existingBytes, expectedBytes))
+                        {
+                            return false;
+                        }
                     }
                 }
                 catch
@@ -286,7 +331,25 @@ namespace Emby.Karaoke.Core.Library
                 }
             }
 
-            File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.WriteAllBytes(path, expectedBytes);
+            return true;
+        }
+
+        private static bool BytesEqual(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i] != b[i])
+                {
+                    return false;
+                }
+            }
+
             return true;
         }
 

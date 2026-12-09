@@ -8,7 +8,7 @@ namespace Emby.Karaoke.Configuration
     public sealed class KaraokePluginOptions : EditableOptionsBase
     {
         public static string PluginVersionString =>
-            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.1.0";
+            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.2.0";
 
         public override string EditorTitle => $"Emby Karaoke Settings (v{PluginVersionString})";
 
@@ -48,8 +48,8 @@ namespace Emby.Karaoke.Configuration
         public string StreamBaseUrl { get; set; } = string.Empty;
 
         [DisplayName("Library Folder Layout")]
-        [Description("How songs are organized inside the Karaoke library: PreserveSourceFolders (mirrors your real archive folders, recommended), ByArtist, or ByCategoryAndArtist.")]
-        public MirrorLayoutMode LayoutMode { get; set; } = MirrorLayoutMode.PreserveSourceFolders;
+        [Description("How songs are organized in Emby's Folders view: ByArtist (browse cleanly by Artist folders while Tags hold source collections, recommended), ByCategoryAndArtist, or PreserveSourceFolders.")]
+        public MirrorLayoutMode LayoutMode { get; set; } = MirrorLayoutMode.ByArtist;
 
         [DisplayName("Normalize 'Last, First' Artist Names")]
         [Description("Converts names such as 'Hollies, The' -> 'The Hollies' and 'Martin, Ricky' -> 'Ricky Martin' while preserving bands like 'Earth, Wind & Fire'.")]
@@ -62,6 +62,11 @@ namespace Emby.Karaoke.Configuration
         [DisplayName("Hide Karaoke from 'Continue Watching'")]
         [Description("Automatically clears resume progress and hides karaoke tracks from Emby's home screen 'Continue Watching' row for all users.")]
         public bool HideFromContinueWatching { get; set; } = true;
+
+        [DisplayName("Index Karaoke Artists as Emby 'People' (Optional)")]
+        [Description("Writes parsed artists as <actor> metadata so artists appear in Emby's People search results and clickable links. Note: this also adds karaoke artists alongside movie/TV actors in global People search.")]
+        [IsAdvanced]
+        public bool IndexArtistsAsPeople { get; set; } = false;
 
         [DisplayName("Include Zipped CDG+MP3 (.zip)")]
         [Description("Index and play .zip archives containing .cdg graphics and audio tracks.")]

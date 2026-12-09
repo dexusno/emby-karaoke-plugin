@@ -2,6 +2,16 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.2] - 2026-12-10
+### Added
+- **High-Speed Parallel Scanning for 27,000+ Song Archives**:
+  - Parallelized SMB/NAS directory enumeration in `KaraokeArchiveScanner` (up to 8 concurrent workers) using `DirectoryInfo.GetFiles()` directly, skipping `stat()` calls on non-karaoke extensions and using in-memory per-directory companion audio lookup.
+  - Parallelized `.strm` + `.nfo` mirror generation in `KaraokeMirrorSync` with cached directory creation and byte-length fast-path comparison.
+  - Added detailed per-phase sync timing logs (`Scan`, `Index`, `Mirror`) to `Sync Karaoke Library`.
+- **Artist NFO Metadata**: Populates `<artist>` directly from parsed filenames with zero media probing, plus an optional **Index Karaoke Artists as Emby 'People'** setting (`<actor>`) for clickable/searchable People entries (off by default to keep Movie/TV People clean).
+### Changed
+- Restored default **Library Folder Layout** to **`ByArtist`** (now safe from Emby multi-version collapsing thanks to v1.2.1's unique track prefix) so Emby's **Folders** tab acts as a clean Artist browser while **Tags** holds source collections (`Main`, `Skandinavisk`, `Video`, etc.) and formats (`Karaoke`, `CDG`, `Karaoke Video`).
+
 ## [1.2.1] - 2026-12-10
 ### Added
 - **Automatic 'Scan Library Files' Hook**: Clicking **••• → Scan Library Files** on the Karaoke library (from the Emby home screen or Dashboard) now automatically triggers **Sync Karaoke Library** so newly added songs in your archive are picked up without opening Scheduled Tasks manually.

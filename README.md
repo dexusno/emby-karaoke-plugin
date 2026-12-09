@@ -14,7 +14,8 @@ An official-SDK, `.NET Standard 2.0` **Emby Server** plugin (built against the E
 - **Targeted Karaoke-Only Refresh:** Sync refreshes only the Karaoke library ID with remote probing, Screen Grabber, and thumbnail/chapter extraction disabled—never triggering a full scan of your other libraries.
 - **Naming Convention Parsing:** Parses `DiscID - Artist - Title` (plus 4+ hyphen song titles, `_-_` underscore separators, and `"Last, First"` artist normalization such as `Hollies, The` → `The Hollies`), ignoring `.kmh`, `.db`, `.nfo`, `.jpg`, `.rar`, and `.txt` auxiliary files.
 - **Native Video Passthrough:** All common karaoke video containers (`.mp4`, `.mkv`, `.mpg`, `.mpeg`, `.avi`, `.webm`, `.mov`, `.m4v`, `.wmv`, `.flv`, `.ts`, `.m2ts`, `.vob`, `.ogv`, `.3gp`, etc.) are referenced directly so Emby handles native Direct Play (or Premiere transcoding only when required by a specific client) with zero plugin transcoding or file duplication.
-- **Anti-Collapse Mirror Naming & Real Folder Tree:** Defaults to `PreserveSourceFolders` so Emby's **Folders** view mirrors your real archive directories, while prefixing `.strm`/`.nfo` filenames with a unique per-track ID token so Emby never collapses multiple songs by the same artist into a single multi-version dropdown.
+- **Anti-Collapse Mirror Naming & Artist Folder Browsing:** Defaults to `ByArtist` so Emby's **Folders** view acts as a clean Artist browser while **Tags** holds source collections and formats (or switch to `PreserveSourceFolders` for raw disk directories), prefixing `.strm`/`.nfo` filenames with a unique per-track ID token so Emby never collapses multiple songs by the same artist into a single multi-version dropdown.
+- **High-Speed Parallel 27,000+ Song Scanning:** Parallelized SMB/NAS directory traversal and parallel `.strm`/`.nfo` mirror sync with cached directory creation, byte-length fast path, and Emby scan-time probing/thumbnailing completely disabled.
 
 ## Build & Test from Source
 

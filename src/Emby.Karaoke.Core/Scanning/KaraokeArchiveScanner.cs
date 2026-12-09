@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -6,6 +7,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Emby.Karaoke.Core.Models;
 using Emby.Karaoke.Core.Parsing;
 
@@ -18,6 +20,7 @@ namespace Emby.Karaoke.Core.Scanning
         public bool IncludeVideos { get; set; } = true;
         public bool IncludeZipCdg { get; set; } = true;
         public bool IncludeLooseCdg { get; set; } = true;
+        public int MaxParallelism { get; set; } = 8;
     }
 
     public sealed class KaraokeArchiveScanner
@@ -39,6 +42,10 @@ namespace Emby.Karaoke.Core.Scanning
             ".mp3", ".wav", ".ogg", ".flac", ".m4a"
         };
 
+        private static readonly HashSet<string> SupportedCompanionAudioSet = new HashSet<string>(
+            SupportedCompanionAudioExtensions,
+            StringComparer.OrdinalIgnoreCase);
+
         public (List<KaraokeTrack> Tracks, int ScannedFiles, int SkippedInvalidArchives) Scan(
             string rootPath,
             KaraokeScanOptions options = null,
@@ -53,103 +60,197 @@ namespace Emby.Karaoke.Core.Scanning
             options ??= new KaraokeScanOptions();
 
             string normalizedRoot = Path.GetFullPath(rootPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var tracks = new List<KaraokeTrack>();
+            int maxParallel = Math.Max(1, Math.Min(16, options.MaxParallelism));
+
+            // Discover all directories in parallel batches to hide SMB/NAS network round-trip latency
+            List<DirectoryInfo> directories = EnumerateDirectoriesParallel(normalizedRoot, maxParallel, cancellationToken);
+            int totalDirs = Math.Max(1, directories.Count);
+
+            var tracksBag = new ConcurrentBag<KaraokeTrack>();
             int scannedFiles = 0;
             int skippedInvalid = 0;
+            int processedDirs = 0;
 
-            var allFiles = EnumerateFilesSafe(normalizedRoot, cancellationToken).ToList();
-            int total = allFiles.Count;
+            var parallelOptions = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = maxParallel,
+                CancellationToken = cancellationToken
+            };
 
-            for (int i = 0; i < total; i++)
+            Parallel.ForEach(directories, parallelOptions, dir =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                string filePath = allFiles[i];
-                scannedFiles++;
-
-                if (progressCallback != null && total > 0 && (i % 250 == 0 || i == total - 1))
-                {
-                    progressCallback((double)(i + 1) / total);
-                }
-
-                string ext = Path.GetExtension(filePath);
-                if (string.IsNullOrEmpty(ext))
-                {
-                    continue;
-                }
-
-                KaraokeMediaKind? mediaKind = null;
-                string companionAudio = string.Empty;
-
-                if (options.IncludeZipCdg && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (options.ValidateZipArchivesOnScan && !ContainsCdgAndAudio(filePath))
-                    {
-                        skippedInvalid++;
-                        continue;
-                    }
-
-                    mediaKind = KaraokeMediaKind.ZipCdgMp3;
-                }
-                else if (options.IncludeLooseCdg && ext.Equals(".cdg", StringComparison.OrdinalIgnoreCase))
-                {
-                    companionAudio = FindCompanionAudioFile(filePath);
-                    if (string.IsNullOrEmpty(companionAudio))
-                    {
-                        skippedInvalid++;
-                        continue;
-                    }
-
-                    mediaKind = KaraokeMediaKind.LooseCdgMp3;
-                }
-                else if (options.IncludeVideos && SupportedVideoExtensions.Contains(ext))
-                {
-                    mediaKind = KaraokeMediaKind.Video;
-                }
-
-                if (!mediaKind.HasValue)
-                {
-                    continue;
-                }
-
-                FileInfo info;
+                FileInfo[] files;
                 try
                 {
-                    info = new FileInfo(filePath);
-                    if (!info.Exists || info.Length == 0)
-                    {
-                        skippedInvalid++;
-                        continue;
-                    }
+                    files = dir.GetFiles();
                 }
                 catch
                 {
-                    skippedInvalid++;
-                    continue;
+                    Interlocked.Increment(ref processedDirs);
+                    return;
                 }
 
-                string relativePath = GetRelativePath(normalizedRoot, filePath);
-                string category = GetTopLevelCategory(relativePath);
-                ParsedKaraokeName parsed = KaraokeFilenameParser.Parse(filePath, options.NormalizeLastNameFirst);
-
-                tracks.Add(new KaraokeTrack
+                if (files.Length > 0)
                 {
-                    TrackId = ComputeTrackId(relativePath),
-                    DiscId = parsed.DiscId,
-                    Artist = parsed.Artist,
-                    RawArtist = parsed.RawArtist,
-                    Title = parsed.Title,
-                    SourcePath = filePath,
-                    CompanionAudioPath = companionAudio,
-                    RelativePath = relativePath,
-                    Category = category,
-                    MediaKind = mediaKind.Value,
-                    FileSizeBytes = info.Length,
-                    LastWriteUtcTicks = info.LastWriteTimeUtc.Ticks
-                });
-            }
+                    Interlocked.Add(ref scannedFiles, files.Length);
+
+                    // Build a local audio lookup only if this folder actually contains any .cdg file
+                    Dictionary<string, string> localAudioByStem = null;
+                    if (options.IncludeLooseCdg && files.Any(f => f.Extension.Equals(".cdg", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        localAudioByStem = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (FileInfo f in files)
+                        {
+                            if (SupportedCompanionAudioSet.Contains(f.Extension))
+                            {
+                                string stem = Path.GetFileNameWithoutExtension(f.Name);
+                                if (!localAudioByStem.ContainsKey(stem))
+                                {
+                                    localAudioByStem[stem] = f.FullName;
+                                }
+                            }
+                        }
+                    }
+
+                    foreach (FileInfo info in files)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        string ext = info.Extension;
+                        if (string.IsNullOrEmpty(ext))
+                        {
+                            continue;
+                        }
+
+                        KaraokeMediaKind? mediaKind = null;
+                        string companionAudio = string.Empty;
+
+                        if (options.IncludeZipCdg && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (options.ValidateZipArchivesOnScan && !ContainsCdgAndAudio(info.FullName))
+                            {
+                                Interlocked.Increment(ref skippedInvalid);
+                                continue;
+                            }
+
+                            mediaKind = KaraokeMediaKind.ZipCdgMp3;
+                        }
+                        else if (options.IncludeLooseCdg && ext.Equals(".cdg", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string stem = Path.GetFileNameWithoutExtension(info.Name);
+                            if (localAudioByStem == null || !localAudioByStem.TryGetValue(stem, out companionAudio))
+                            {
+                                Interlocked.Increment(ref skippedInvalid);
+                                continue;
+                            }
+
+                            mediaKind = KaraokeMediaKind.LooseCdgMp3;
+                        }
+                        else if (options.IncludeVideos && SupportedVideoExtensions.Contains(ext))
+                        {
+                            mediaKind = KaraokeMediaKind.Video;
+                        }
+
+                        if (!mediaKind.HasValue)
+                        {
+                            continue;
+                        }
+
+                        long length;
+                        long lastWriteTicks;
+                        try
+                        {
+                            length = info.Length;
+                            if (length == 0)
+                            {
+                                Interlocked.Increment(ref skippedInvalid);
+                                continue;
+                            }
+
+                            lastWriteTicks = info.LastWriteTimeUtc.Ticks;
+                        }
+                        catch
+                        {
+                            Interlocked.Increment(ref skippedInvalid);
+                            continue;
+                        }
+
+                        string filePath = info.FullName;
+                        string relativePath = GetRelativePath(normalizedRoot, filePath);
+                        string category = GetTopLevelCategory(relativePath);
+                        ParsedKaraokeName parsed = KaraokeFilenameParser.Parse(filePath, options.NormalizeLastNameFirst);
+
+                        tracksBag.Add(new KaraokeTrack
+                        {
+                            TrackId = ComputeTrackId(relativePath),
+                            DiscId = parsed.DiscId,
+                            Artist = parsed.Artist,
+                            RawArtist = parsed.RawArtist,
+                            Title = parsed.Title,
+                            SourcePath = filePath,
+                            CompanionAudioPath = companionAudio,
+                            RelativePath = relativePath,
+                            Category = category,
+                            MediaKind = mediaKind.Value,
+                            FileSizeBytes = length,
+                            LastWriteUtcTicks = lastWriteTicks
+                        });
+                    }
+                }
+
+                int done = Interlocked.Increment(ref processedDirs);
+                if (progressCallback != null && (done % 10 == 0 || done == totalDirs))
+                {
+                    progressCallback((double)done / totalDirs);
+                }
+            });
+
+            List<KaraokeTrack> tracks = tracksBag
+                .OrderBy(t => t.RelativePath, StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             return (tracks, scannedFiles, skippedInvalid);
+        }
+
+        private static List<DirectoryInfo> EnumerateDirectoriesParallel(string rootPath, int maxParallel, CancellationToken cancellationToken)
+        {
+            var allDirs = new List<DirectoryInfo>();
+            var currentLevel = new List<DirectoryInfo> { new DirectoryInfo(rootPath) };
+
+            var parallelOptions = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = maxParallel,
+                CancellationToken = cancellationToken
+            };
+
+            while (currentLevel.Count > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                allDirs.AddRange(currentLevel);
+
+                var nextLevelBag = new ConcurrentBag<DirectoryInfo>();
+                Parallel.ForEach(currentLevel, parallelOptions, dir =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        foreach (DirectoryInfo child in dir.EnumerateDirectories())
+                        {
+                            nextLevelBag.Add(child);
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore inaccessible subdirectories
+                    }
+                });
+
+                currentLevel = nextLevelBag.ToList();
+            }
+
+            return allDirs;
         }
 
         public static bool ContainsCdgAndAudio(string zipPath)
@@ -172,7 +273,7 @@ namespace Emby.Karaoke.Core.Scanning
                     {
                         hasCdg = true;
                     }
-                    else if (SupportedCompanionAudioExtensions.Any(a => ext.Equals(a, StringComparison.OrdinalIgnoreCase)))
+                    else if (SupportedCompanionAudioSet.Contains(ext))
                     {
                         hasAudio = true;
                     }
@@ -205,95 +306,17 @@ namespace Emby.Karaoke.Core.Scanning
             return sb.ToString();
         }
 
-        private static string FindCompanionAudioFile(string cdgPath)
-        {
-            string dir = Path.GetDirectoryName(cdgPath);
-            string baseName = Path.GetFileNameWithoutExtension(cdgPath);
-            if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(baseName))
-            {
-                return string.Empty;
-            }
-
-            foreach (string audioExt in SupportedCompanionAudioExtensions)
-            {
-                string direct = Path.Combine(dir, baseName + audioExt);
-                if (File.Exists(direct))
-                {
-                    return direct;
-                }
-            }
-
-            // Case-insensitive fallback for Linux/NAS filesystems
-            try
-            {
-                foreach (string candidate in Directory.EnumerateFiles(dir))
-                {
-                    string candBase = Path.GetFileNameWithoutExtension(candidate);
-                    string candExt = Path.GetExtension(candidate);
-                    if (candBase.Equals(baseName, StringComparison.OrdinalIgnoreCase) &&
-                        SupportedCompanionAudioExtensions.Any(e => candExt.Equals(e, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        return candidate;
-                    }
-                }
-            }
-            catch
-            {
-                // Ignore directory enumeration failures
-            }
-
-            return string.Empty;
-        }
-
-        private static IEnumerable<string> EnumerateFilesSafe(string root, CancellationToken cancellationToken)
-        {
-            var stack = new Stack<string>();
-            stack.Push(root);
-
-            while (stack.Count > 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                string currentDir = stack.Pop();
-
-                IEnumerable<string> files;
-                try
-                {
-                    files = Directory.EnumerateFiles(currentDir);
-                }
-                catch
-                {
-                    continue;
-                }
-
-                foreach (string file in files)
-                {
-                    yield return file;
-                }
-
-                IEnumerable<string> subDirs;
-                try
-                {
-                    subDirs = Directory.EnumerateDirectories(currentDir);
-                }
-                catch
-                {
-                    continue;
-                }
-
-                foreach (string subDir in subDirs)
-                {
-                    stack.Push(subDir);
-                }
-            }
-        }
-
         private static string GetRelativePath(string rootPath, string fullPath)
         {
+            if (fullPath.StartsWith(rootPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return fullPath.Substring(rootPath.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+
             string normalizedFull = Path.GetFullPath(fullPath);
             if (normalizedFull.StartsWith(rootPath, StringComparison.OrdinalIgnoreCase))
             {
-                string rel = normalizedFull.Substring(rootPath.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                return rel;
+                return normalizedFull.Substring(rootPath.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             }
 
             return Path.GetFileName(fullPath);

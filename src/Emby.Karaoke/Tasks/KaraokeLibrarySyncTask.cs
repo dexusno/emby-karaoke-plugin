@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -96,6 +97,9 @@ namespace Emby.Karaoke.Tasks
 
             progress?.Report(2);
 
+            var totalSw = Stopwatch.StartNew();
+            var phaseSw = Stopwatch.StartNew();
+
             var scanner = new KaraokeArchiveScanner();
             var scanOptions = new KaraokeScanOptions
             {
@@ -112,11 +116,15 @@ namespace Emby.Karaoke.Tasks
                 p => progress?.Report(2 + (p * 43.0)),
                 cancellationToken);
 
+            double scanSec = phaseSw.Elapsed.TotalSeconds;
             cancellationToken.ThrowIfCancellationRequested();
 
+            phaseSw.Restart();
             runtime.GetIndexStore().ReplaceAllAndSave(tracks);
+            double indexSec = phaseSw.Elapsed.TotalSeconds;
             progress?.Report(50);
 
+            phaseSw.Restart();
             var mirrorSync = new KaraokeMirrorSync();
             var syncOptions = new MirrorSyncOptions
             {
@@ -125,6 +133,7 @@ namespace Emby.Karaoke.Tasks
                 StreamTokenSecret = options.StreamTokenSecret,
                 LayoutMode = options.LayoutMode,
                 IncludeKaraokeLabelInTitle = options.IncludeKaraokeLabelInTitle,
+                IndexArtistsAsPeople = options.IndexArtistsAsPeople,
                 WriteNfoFiles = true
             };
 
@@ -133,6 +142,9 @@ namespace Emby.Karaoke.Tasks
                 syncOptions,
                 p => progress?.Report(50 + (p * 35.0)),
                 cancellationToken);
+
+            double mirrorSec = phaseSw.Elapsed.TotalSeconds;
+            totalSw.Stop();
 
             long? karaokeLibraryId = FindKaraokeLibraryId(mirrorPath);
             bool libraryCreated = false;
@@ -148,7 +160,7 @@ namespace Emby.Karaoke.Tasks
             int videoCount = tracks.Count(t => t.MediaKind == KaraokeMediaKind.Video);
 
             _logger.Info(
-                "[Karaoke] Sync complete. Scanned={0}, Indexed={1} (ZipCDG={2}, LooseCDG={3}, Video={4}), Skipped={5}, MirrorWritten={6}, MirrorUnchanged={7}, OrphansRemoved={8}.",
+                "[Karaoke] Sync complete in {9:0.00}s (Scan={10:0.00}s, Index={11:0.00}s, Mirror={12:0.00}s). Scanned={0}, Indexed={1} (ZipCDG={2}, LooseCDG={3}, Video={4}), Skipped={5}, MirrorWritten={6}, MirrorUnchanged={7}, OrphansRemoved={8}.",
                 scannedFiles,
                 tracks.Count,
                 zipCount,
@@ -157,7 +169,11 @@ namespace Emby.Karaoke.Tasks
                 skippedInvalid,
                 written,
                 unchanged,
-                removed);
+                removed,
+                totalSw.Elapsed.TotalSeconds,
+                scanSec,
+                indexSec,
+                mirrorSec);
 
             if ((written > 0 || removed > 0 || libraryCreated) && karaokeLibraryId.HasValue)
             {
