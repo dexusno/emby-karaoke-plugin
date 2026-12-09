@@ -42,7 +42,14 @@ namespace Emby.Karaoke.Tests
                 Assert.Contains("-itsoffset 0.5 ", args);
                 Assert.DoesNotContain("-itsoffset 0,5", args);
                 Assert.Contains("scale=1280:720:flags=neighbor", args);
+                Assert.Contains("-c:a copy", args);
+                Assert.DoesNotContain("-c:a aac", args);
                 Assert.Contains("-movflags +faststart", args);
+
+                string wavArgs = KaraokeTranscodeManager.BuildFfmpegArguments("in.cdg", "in.wav", "out.mp4", opts, useNvenc: false, fragmentedLive: true);
+                Assert.Contains("-c:a aac -b:a 192k", wavArgs);
+                Assert.Contains("-movflags +frag_keyframe+empty_moov+default_base_moof", wavArgs);
+                Assert.Contains("-tune zerolatency", wavArgs);
             }
             finally
             {
@@ -122,6 +129,64 @@ namespace Emby.Karaoke.Tests
             string cachedPath = await mgr.GetOrTranscodeMp4Async(track, CancellationToken.None);
             Assert.Equal(paths[0], cachedPath);
             Assert.Equal(1, mgr.TranscodeExecutions);
+        }
+
+        [Fact]
+        public async Task OpenStreamOrCacheAsync_StreamsProgressivelyBeforeCompletionAndPromotesToCache()
+        {
+            string sampleZip = @"M:\CDG\Main\All Hits\AH2000\AH2000-05 - The Hollies - Long Cool Woman In A Black Dress.zip";
+            string ffmpeg = FfmpegResolver.ResolveFfmpegWithCdgSupport(null, null);
+            if (!File.Exists(sampleZip) || !FfmpegResolver.SupportsCdgDemuxer(ffmpeg))
+            {
+                return;
+            }
+
+            var track = new KaraokeTrack
+            {
+                TrackId = "test_progressive_001",
+                DiscId = "AH2000-05",
+                Artist = "The Hollies",
+                Title = "Long Cool Woman In A Black Dress",
+                SourcePath = sampleZip,
+                MediaKind = KaraokeMediaKind.ZipCdgMp3,
+                LastWriteUtcTicks = File.GetLastWriteTimeUtc(sampleZip).Ticks
+            };
+
+            using var mgr = new KaraokeTranscodeManager(() => new TranscodeOptions
+            {
+                FfmpegExecutablePath = ffmpeg,
+                FfmpegSupportsCdgDemuxer = true,
+                PreferHardwareGpuEncoding = false,
+                CacheDirectory = _cacheDir,
+                MaxConcurrentEncodes = 2,
+                MaxThreadsPerEncode = 4,
+                OutputWidth = 600,
+                OutputHeight = 432,
+                FrameRate = 15,
+                VideoPreset = "ultrafast"
+            });
+
+            var handle = await mgr.OpenStreamOrCacheAsync(track, CancellationToken.None);
+            Assert.False(handle.IsCachedFile);
+            Assert.NotNull(handle.ProgressiveStream);
+
+            long totalBytes = 0;
+            byte[] buf = new byte[65536];
+            using (handle.ProgressiveStream)
+            {
+                int read;
+                while ((read = await handle.ProgressiveStream.ReadAsync(buf, 0, buf.Length)) > 0)
+                {
+                    totalBytes += read;
+                }
+            }
+
+            Assert.True(totalBytes > 500_000);
+
+            // Second call must hit the promoted final cache file immediately!
+            var cachedHandle = await mgr.OpenStreamOrCacheAsync(track, CancellationToken.None);
+            Assert.True(cachedHandle.IsCachedFile);
+            Assert.True(File.Exists(cachedHandle.CachedFilePath));
         }
 
         public void Dispose()

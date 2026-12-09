@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Emby.Karaoke.Configuration;
 using Emby.Karaoke.Core.Models;
 using Emby.Karaoke.Core.Security;
+using Emby.Karaoke.Core.Transcoding;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Net;
 using MediaBrowser.Model.IO;
@@ -100,20 +101,25 @@ namespace Emby.Karaoke.Services
                 return _httpResultFactory.GetResult(Request, ReadOnlyMemory<byte>.Empty, "video/mp4", null);
             }
 
-            string mp4Path = await runtime.GetTranscodeManager()
-                .GetOrTranscodeMp4Async(track, CancellationToken.None)
+            KaraokeStreamHandle handle = await runtime.GetTranscodeManager()
+                .OpenStreamOrCacheAsync(track, CancellationToken.None)
                 .ConfigureAwait(false);
 
-            var fileOptions = new StaticFileResultOptions
+            if (handle.IsCachedFile)
             {
-                Path = mp4Path,
-                ContentType = "video/mp4",
-                SupportsRangeRequests = true,
-                FileShare = FileShareMode.Read,
-                IsHeadRequest = false
-            };
+                var fileOptions = new StaticFileResultOptions
+                {
+                    Path = handle.CachedFilePath,
+                    ContentType = "video/mp4",
+                    SupportsRangeRequests = true,
+                    FileShare = FileShareMode.Read,
+                    IsHeadRequest = false
+                };
 
-            return await _httpResultFactory.GetStaticFileResult(Request, fileOptions).ConfigureAwait(false);
+                return await _httpResultFactory.GetStaticFileResult(Request, fileOptions).ConfigureAwait(false);
+            }
+
+            return _httpResultFactory.GetResult(Request, handle.ProgressiveStream, "video/mp4", null);
         }
     }
 }

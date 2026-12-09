@@ -13,14 +13,26 @@ using Emby.Karaoke.Core.Scanning;
 
 namespace Emby.Karaoke.Core.Transcoding
 {
+    public sealed class KaraokeStreamHandle
+    {
+        public string CachedFilePath { get; set; }
+        public Stream ProgressiveStream { get; set; }
+        public bool IsCachedFile => !string.IsNullOrEmpty(CachedFilePath);
+    }
+
     public sealed class KaraokeTranscodeManager : IDisposable
     {
+        private const int MinimumReadyBytesForStreamStart = 24 * 1024;
+
         private readonly Func<TranscodeOptions> _optionsProvider;
         private readonly Action<string> _logInfo;
         private readonly Action<string> _logError;
 
         private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _inFlight =
             new ConcurrentDictionary<string, Lazy<Task<string>>>(StringComparer.OrdinalIgnoreCase);
+
+        private readonly ConcurrentDictionary<string, ProgressiveTranscodeSession> _liveSessions =
+            new ConcurrentDictionary<string, ProgressiveTranscodeSession>(StringComparer.OrdinalIgnoreCase);
 
         private readonly object _evictionLock = new object();
         private SemaphoreSlim _concurrencyGate;
@@ -70,6 +82,99 @@ namespace Emby.Karaoke.Core.Transcoding
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Opens either an instant cached MP4 file path (8ms Direct Play + full seeking)
+        /// or a live progressive fragmented MP4 stream that begins playing within ~1 second
+        /// while finishing in the background into the shared LRU disk cache.
+        /// </summary>
+        public async Task<KaraokeStreamHandle> OpenStreamOrCacheAsync(KaraokeTrack track, CancellationToken cancellationToken = default)
+        {
+            if (track == null)
+            {
+                throw new ArgumentNullException(nameof(track));
+            }
+
+            if (track.MediaKind == KaraokeMediaKind.Video)
+            {
+                if (!File.Exists(track.SourcePath))
+                {
+                    throw new FileNotFoundException("Karaoke video file not found.", track.SourcePath);
+                }
+
+                return new KaraokeStreamHandle { CachedFilePath = track.SourcePath };
+            }
+
+            TranscodeOptions options = _optionsProvider();
+            if (string.IsNullOrWhiteSpace(options.CacheDirectory))
+            {
+                throw new InvalidOperationException("Transcode CacheDirectory must be configured.");
+            }
+
+            Directory.CreateDirectory(options.CacheDirectory);
+            string finalCachePath = GetCacheFilePath(options, track);
+
+            if (IsCacheValid(finalCachePath, track.LastWriteUtcTicks))
+            {
+                TouchLruTimestamp(finalCachePath);
+                return new KaraokeStreamHandle { CachedFilePath = finalCachePath };
+            }
+
+            ProgressiveTranscodeSession session = GetOrStartLiveSession(track, options, finalCachePath);
+
+            // Wait just until FFmpeg writes the ftyp/moov + first media fragment (~0.5-1.5s)
+            var sw = Stopwatch.StartNew();
+            int timeoutMs = Math.Max(30, options.TimeoutSeconds) * 1000;
+
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (File.Exists(session.LiveFilePath))
+                {
+                    try
+                    {
+                        var fi = new FileInfo(session.LiveFilePath);
+                        if (fi.Length >= MinimumReadyBytesForStreamStart || (session.IsCompleted && fi.Length > 1024))
+                        {
+                            if (session.TryAddReader())
+                            {
+                                return new KaraokeStreamHandle
+                                {
+                                    ProgressiveStream = new ProgressiveFileStream(session, readerAlreadyAcquired: true)
+                                };
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Retry briefly or fall through to completed final cache file
+                    }
+                }
+
+                if (session.IsCompleted)
+                {
+                    if (session.FailureException != null)
+                    {
+                        throw new InvalidOperationException("Karaoke transcode failed.", session.FailureException);
+                    }
+
+                    if (File.Exists(finalCachePath))
+                    {
+                        return new KaraokeStreamHandle { CachedFilePath = finalCachePath };
+                    }
+
+                    throw new InvalidOperationException($"Karaoke transcode completed without producing output for '{track.TrackId}'.");
+                }
+
+                if (sw.ElapsedMilliseconds > timeoutMs)
+                {
+                    throw new TimeoutException($"Timed out waiting for karaoke live stream startup for '{track.TrackId}'.");
+                }
+
+                await session.WaitForUpdateAsync(40, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         public async Task<string> GetOrTranscodeMp4Async(KaraokeTrack track, CancellationToken cancellationToken = default)
@@ -189,6 +294,153 @@ namespace Emby.Karaoke.Core.Transcoding
             return deletedCount;
         }
 
+        private ProgressiveTranscodeSession GetOrStartLiveSession(KaraokeTrack track, TranscodeOptions options, string finalCachePath)
+        {
+            bool createdByUs = false;
+            ProgressiveTranscodeSession session = _liveSessions.GetOrAdd(finalCachePath, _ =>
+            {
+                createdByUs = true;
+                string liveDir = Path.Combine(options.CacheDirectory, ".live");
+                Directory.CreateDirectory(liveDir);
+                string liveFile = Path.Combine(liveDir, $"{track.TrackId}_{Guid.NewGuid():N}.mp4");
+                return new ProgressiveTranscodeSession(liveFile, finalCachePath);
+            });
+
+            if (createdByUs)
+            {
+                _ = Task.Run(() => RunProgressiveSessionAsync(track, options, session));
+            }
+
+            return session;
+        }
+
+        private async Task RunProgressiveSessionAsync(KaraokeTrack track, TranscodeOptions options, ProgressiveTranscodeSession session)
+        {
+            SemaphoreSlim gate = GetOrUpdateSemaphore(options.MaxConcurrentEncodes);
+            await gate.WaitAsync().ConfigureAwait(false);
+
+            string workDir = Path.Combine(options.CacheDirectory, ".work", $"{track.TrackId}_{Guid.NewGuid():N}");
+            bool promoted = false;
+
+            try
+            {
+                Directory.CreateDirectory(workDir);
+
+                string cdgPath;
+                string audioPath;
+                if (track.MediaKind == KaraokeMediaKind.ZipCdgMp3)
+                {
+                    (cdgPath, audioPath) = ExtractCdgAndAudioFromZip(track.SourcePath, workDir);
+                }
+                else
+                {
+                    cdgPath = track.SourcePath;
+                    audioPath = track.CompanionAudioPath;
+                    if (!File.Exists(cdgPath) || !File.Exists(audioPath))
+                    {
+                        throw new FileNotFoundException("Loose CDG or companion audio file not found.", cdgPath);
+                    }
+                }
+
+                bool useBuiltInCdgDecoder = !options.FfmpegSupportsCdgDemuxer;
+                bool tryNvenc = options.PreferHardwareGpuEncoding && options.FfmpegSupportsNvenc && !_nvencFailedOnce;
+
+                var sw = Stopwatch.StartNew();
+                _logInfo?.Invoke($"Starting progressive karaoke stream for '{track.Artist} - {track.Title}' ({track.TrackId}), threads={options.MaxThreadsPerEncode}, res={options.OutputWidth}x{options.OutputHeight}@{options.FrameRate}fps, cdgMode={(useBuiltInCdgDecoder ? "C#-pipe" : "ffmpeg-native")}");
+
+                if (tryNvenc)
+                {
+                    try
+                    {
+                        await EncodeOnceAsync(cdgPath, audioPath, session.LiveFilePath, options, useBuiltInCdgDecoder, useNvenc: true, fragmentedLive: true).ConfigureAwait(false);
+                    }
+                    catch (Exception gpuEx)
+                    {
+                        _nvencFailedOnce = true;
+                        _logInfo?.Invoke($"GPU h264_nvenc unavailable ({gpuEx.Message}); switching to CPU x264 (-threads {options.MaxThreadsPerEncode}).");
+                        await EncodeOnceAsync(cdgPath, audioPath, session.LiveFilePath, options, useBuiltInCdgDecoder, useNvenc: false, fragmentedLive: true).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    await EncodeOnceAsync(cdgPath, audioPath, session.LiveFilePath, options, useBuiltInCdgDecoder, useNvenc: false, fragmentedLive: true).ConfigureAwait(false);
+                }
+
+                sw.Stop();
+                var outInfo = new FileInfo(session.LiveFilePath);
+                if (!outInfo.Exists || outInfo.Length < 1024)
+                {
+                    throw new InvalidOperationException($"FFmpeg produced no valid MP4 output for '{track.TrackId}'.");
+                }
+
+                // Promote live file into final LRU cache cleanly (copy first if readers hold handles on Windows, or atomic move on Linux!)
+                PromoteLiveFileToCache(session.LiveFilePath, session.FinalCachePath);
+                promoted = true;
+
+                TranscodeExecutions++;
+                _logInfo?.Invoke($"Completed progressive karaoke cache for '{track.Artist} - {track.Title}' in {sw.Elapsed.TotalSeconds:0.00}s ({outInfo.Length / (1024.0 * 1024.0):0.00} MB).");
+                EvictCacheIfNeeded(options);
+
+                session.OnLastReaderClosed = () =>
+                {
+                    try { if (File.Exists(session.LiveFilePath)) File.Delete(session.LiveFilePath); } catch { }
+                };
+
+                session.MarkCompleted(null);
+            }
+            catch (Exception ex)
+            {
+                _logError?.Invoke($"Progressive karaoke transcode failed for '{track.TrackId}': {ex.Message}");
+                session.OnLastReaderClosed = () =>
+                {
+                    try { if (File.Exists(session.LiveFilePath)) File.Delete(session.LiveFilePath); } catch { }
+                };
+                session.MarkCompleted(ex);
+            }
+            finally
+            {
+                _liveSessions.TryRemove(session.FinalCachePath, out _);
+                gate.Release();
+
+                if (!promoted && session.ActiveReaders == 0)
+                {
+                    try { if (File.Exists(session.LiveFilePath)) File.Delete(session.LiveFilePath); } catch { }
+                }
+
+                try
+                {
+                    if (Directory.Exists(workDir))
+                    {
+                        Directory.Delete(workDir, recursive: true);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private static void PromoteLiveFileToCache(string liveFilePath, string finalCachePath)
+        {
+            string tempStaged = finalCachePath + $".{Guid.NewGuid():N}.tmp";
+            File.Copy(liveFilePath, tempStaged, overwrite: true);
+            try
+            {
+                if (File.Exists(finalCachePath))
+                {
+                    File.Delete(finalCachePath);
+                }
+
+                File.Move(tempStaged, finalCachePath);
+            }
+            catch
+            {
+                try { if (File.Exists(tempStaged)) File.Delete(tempStaged); } catch { }
+                if (!File.Exists(finalCachePath))
+                {
+                    throw;
+                }
+            }
+        }
+
         private async Task<string> ExecuteDedupedTranscodeAsync(
             KaraokeTrack track,
             TranscodeOptions options,
@@ -237,19 +489,19 @@ namespace Emby.Karaoke.Core.Transcoding
                     try
                     {
                         _logInfo?.Invoke($"Transcoding '{track.Artist} - {track.Title}' ({track.TrackId}) with GPU (h264_nvenc), cdgMode={(useBuiltInCdgDecoder ? "C#-pipe" : "ffmpeg-native")}");
-                        await EncodeOnceAsync(cdgPath, audioPath, tempOutputMp4, options, useBuiltInCdgDecoder, useNvenc: true).ConfigureAwait(false);
+                        await EncodeOnceAsync(cdgPath, audioPath, tempOutputMp4, options, useBuiltInCdgDecoder, useNvenc: true, fragmentedLive: false).ConfigureAwait(false);
                     }
                     catch (Exception gpuEx)
                     {
                         _nvencFailedOnce = true;
                         _logInfo?.Invoke($"GPU h264_nvenc unavailable for CDG encode ({gpuEx.Message}); falling back cleanly to low-priority CPU x264 (-threads {Math.Max(1, options.MaxThreadsPerEncode)}).");
-                        await EncodeOnceAsync(cdgPath, audioPath, tempOutputMp4, options, useBuiltInCdgDecoder, useNvenc: false).ConfigureAwait(false);
+                        await EncodeOnceAsync(cdgPath, audioPath, tempOutputMp4, options, useBuiltInCdgDecoder, useNvenc: false, fragmentedLive: false).ConfigureAwait(false);
                     }
                 }
                 else
                 {
                     _logInfo?.Invoke($"Transcoding '{track.Artist} - {track.Title}' ({track.TrackId}) with low-priority x264 (-threads {Math.Max(1, options.MaxThreadsPerEncode)}), cdgMode={(useBuiltInCdgDecoder ? "C#-pipe" : "ffmpeg-native")}");
-                    await EncodeOnceAsync(cdgPath, audioPath, tempOutputMp4, options, useBuiltInCdgDecoder, useNvenc: false).ConfigureAwait(false);
+                    await EncodeOnceAsync(cdgPath, audioPath, tempOutputMp4, options, useBuiltInCdgDecoder, useNvenc: false, fragmentedLive: false).ConfigureAwait(false);
                 }
 
                 sw.Stop();
@@ -314,24 +566,38 @@ namespace Emby.Karaoke.Core.Transcoding
             string outputMp4Path,
             TranscodeOptions options,
             bool useBuiltInCdgDecoder,
-            bool useNvenc)
+            bool useNvenc,
+            bool fragmentedLive)
         {
             if (useBuiltInCdgDecoder)
             {
-                string args = BuildFfmpegPipeArguments(audioPath, outputMp4Path, options, useNvenc);
+                string args = BuildFfmpegPipeArguments(audioPath, outputMp4Path, options, useNvenc, fragmentedLive);
                 await RunFfmpegWithCdgPipeAsync(options.FfmpegExecutablePath, args, cdgPath, options.FrameRate, options.TimeoutSeconds).ConfigureAwait(false);
             }
             else
             {
-                string args = BuildFfmpegArguments(cdgPath, audioPath, outputMp4Path, options, useNvenc);
+                string args = BuildFfmpegArguments(cdgPath, audioPath, outputMp4Path, options, useNvenc, fragmentedLive);
                 await RunFfmpegAsync(options.FfmpegExecutablePath, args, options.TimeoutSeconds).ConfigureAwait(false);
             }
         }
 
-        public static string BuildFfmpegArguments(string cdgPath, string audioPath, string outputMp4Path, TranscodeOptions options, bool useNvenc = false)
+        public static bool CanStreamCopyAudioIntoMp4(string audioPath)
+        {
+            if (string.IsNullOrWhiteSpace(audioPath))
+            {
+                return false;
+            }
+
+            string ext = Path.GetExtension(audioPath);
+            return ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".m4a", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".aac", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string BuildFfmpegArguments(string cdgPath, string audioPath, string outputMp4Path, TranscodeOptions options, bool useNvenc = false, bool fragmentedLive = false)
         {
             var sb = new StringBuilder();
-            int threads = Math.Max(1, Math.Min(8, options.MaxThreadsPerEncode));
+            int threads = Math.Max(1, Math.Min(32, options.MaxThreadsPerEncode));
             sb.AppendFormat(CultureInfo.InvariantCulture, "-y -hide_banner -loglevel error -threads {0} ", threads);
 
             if (Math.Abs(options.CdgSyncOffsetSeconds) > 0.001)
@@ -340,14 +606,14 @@ namespace Emby.Karaoke.Core.Transcoding
             }
 
             sb.AppendFormat(CultureInfo.InvariantCulture, "-i \"{0}\" -i \"{1}\" ", cdgPath, audioPath);
-            AppendVideoAndAudioOutputArgs(sb, outputMp4Path, options, useNvenc);
+            AppendVideoAndAudioOutputArgs(sb, audioPath, outputMp4Path, options, useNvenc, fragmentedLive);
             return sb.ToString();
         }
 
-        public static string BuildFfmpegPipeArguments(string audioPath, string outputMp4Path, TranscodeOptions options, bool useNvenc = false)
+        public static string BuildFfmpegPipeArguments(string audioPath, string outputMp4Path, TranscodeOptions options, bool useNvenc = false, bool fragmentedLive = false)
         {
             var sb = new StringBuilder();
-            int threads = Math.Max(1, Math.Min(8, options.MaxThreadsPerEncode));
+            int threads = Math.Max(1, Math.Min(32, options.MaxThreadsPerEncode));
             int fps = Math.Max(10, Math.Min(60, options.FrameRate));
 
             sb.AppendFormat(CultureInfo.InvariantCulture, "-y -hide_banner -loglevel error -threads {0} ", threads);
@@ -365,11 +631,11 @@ namespace Emby.Karaoke.Core.Transcoding
                 fps,
                 audioPath);
 
-            AppendVideoAndAudioOutputArgs(sb, outputMp4Path, options, useNvenc);
+            AppendVideoAndAudioOutputArgs(sb, audioPath, outputMp4Path, options, useNvenc, fragmentedLive);
             return sb.ToString();
         }
 
-        private static void AppendVideoAndAudioOutputArgs(StringBuilder sb, string outputMp4Path, TranscodeOptions options, bool useNvenc)
+        private static void AppendVideoAndAudioOutputArgs(StringBuilder sb, string audioPath, string outputMp4Path, TranscodeOptions options, bool useNvenc, bool fragmentedLive)
         {
             int width = Math.Max(300, options.OutputWidth);
             int height = Math.Max(216, options.OutputHeight);
@@ -380,11 +646,25 @@ namespace Emby.Karaoke.Core.Transcoding
 
             sb.AppendFormat(CultureInfo.InvariantCulture, "-vf \"scale={0}:{1}:flags=neighbor\" -r {2} ", width, height, fps);
 
+            if (fragmentedLive)
+            {
+                // Keyframe every 1s so fragmented MP4 writes the first playable fragment immediately (<0.5s)
+                sb.AppendFormat(CultureInfo.InvariantCulture, "-g {0} ", fps);
+            }
+
             if (useNvenc)
             {
                 sb.AppendFormat(
                     CultureInfo.InvariantCulture,
                     "-c:v h264_nvenc -preset p1 -cq {0} -pix_fmt yuv420p ",
+                    crf);
+            }
+            else if (fragmentedLive)
+            {
+                sb.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    "-c:v libx264 -preset {0} -tune zerolatency -crf {1} -pix_fmt yuv420p ",
+                    preset,
                     crf);
             }
             else
@@ -396,10 +676,19 @@ namespace Emby.Karaoke.Core.Transcoding
                     crf);
             }
 
+            string audioArgs = CanStreamCopyAudioIntoMp4(audioPath)
+                ? "-c:a copy"
+                : string.Format(CultureInfo.InvariantCulture, "-c:a aac -b:a {0}k", audioKbps);
+
+            string movFlags = fragmentedLive
+                ? "-movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration 500000"
+                : "-movflags +faststart";
+
             sb.AppendFormat(
                 CultureInfo.InvariantCulture,
-                "-c:a aac -b:a {0}k -movflags +faststart -shortest \"{1}\"",
-                audioKbps,
+                "{0} {1} -shortest \"{2}\"",
+                audioArgs,
+                movFlags,
                 outputMp4Path);
         }
 
@@ -552,7 +841,7 @@ namespace Emby.Karaoke.Core.Transcoding
                     }
                     catch (IOException)
                     {
-                        // FFmpeg may close stdin early due to -shortest when audio ends before CDG padding finishes
+                        // FFmpeg may close stdin early due to -shortest
                     }
                 }
 

@@ -254,6 +254,9 @@ namespace Emby.Karaoke.Tasks
                 DownloadImagesInAdvance = false,
                 EnableMarkerDetection = false,
                 EnableMarkerDetectionDuringLibraryScan = false,
+                MinResumeDurationSeconds = 86400,
+                MinResumePct = 99,
+                MaxResumePct = 100,
                 SaveLocalMetadata = false,
                 MetadataSavers = Array.Empty<string>(),
                 TypeOptions = new[]

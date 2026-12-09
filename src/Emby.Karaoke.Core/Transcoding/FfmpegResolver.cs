@@ -35,11 +35,29 @@ namespace Emby.Karaoke.Core.Transcoding
                 log?.Invoke($"Configured FFmpeg override '{configuredOverridePath}' could not be executed; checking fallbacks.");
             }
 
-            // 2. Check Emby's bundled FFmpeg first (has GPU encoders & ships on every Emby Server!)
+            // 2. Check Emby's bundled FFmpeg first (prefer sibling 'emby-ffmpeg' wrapper on Linux which sets Emby's environment & working dir!)
             FfmpegCapabilitiesInfo embyCaps = null;
             if (!string.IsNullOrWhiteSpace(embyEncoderPath))
             {
-                embyCaps = ProbeCapabilities(embyEncoderPath.Trim());
+                string trimmedEmby = embyEncoderPath.Trim();
+                if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                {
+                    string dir = Path.GetDirectoryName(trimmedEmby);
+                    if (!string.IsNullOrEmpty(dir))
+                    {
+                        string wrapper = Path.Combine(dir, "emby-ffmpeg");
+                        if (File.Exists(wrapper))
+                        {
+                            embyCaps = ProbeCapabilities(wrapper);
+                        }
+                    }
+                }
+
+                if (embyCaps == null)
+                {
+                    embyCaps = ProbeCapabilities(trimmedEmby);
+                }
+
                 if (embyCaps != null && embyCaps.SupportsCdgDemuxer)
                 {
                     return embyCaps;

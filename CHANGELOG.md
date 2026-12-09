@@ -2,6 +2,17 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.0] - 2026-12-09
+### Added
+- **Progressive live fragmented MP4 streaming (`ProgressiveFileStream`)**: Uncached CDG+MP3 songs now start streaming within **~1–2 seconds** (as soon as the first fragmented MP4 chunk is written) instead of waiting for the entire song to finish encoding, while promoting the completed MP4 into the shared LRU cache for 8ms replays and full seeking.
+- **Direct MP3 Audio Stream-Copy (`-c:a copy`)**: Transcodes **only the CD+G graphics** and muxes the original MP3/M4A/AAC audio directly without re-encoding—preserving bit-exact audio quality, shrinking output size, and cutting encode time/CPU load by ~25–30%. (Only loose WAV/OGG/FLAC tracks fall back to AAC encoding; native karaoke video files continue to stream directly from disk untouched.)
+- **Automatic 'Continue Watching' Suppression**: Clears resume position and marks `HideFromResume` on karaoke items (both CDG+MP3 and native karaoke video files) for all users automatically so songs never clutter Emby's home screen **Continue Watching** row (configurable via **Hide Karaoke from 'Continue Watching'**, enabled by default).
+- **Visible Plugin Version in Settings**: Displays the exact loaded plugin version right in the Settings title (`Emby Karaoke Settings (v1.2.0.0)`) and as a read-only **Installed Plugin Version** field at the top of the settings page.
+- **Automatic Linux `emby-ffmpeg` wrapper detection**: Prefers `/opt/emby-server/bin/emby-ffmpeg` on Linux (which includes native `cdg` demuxer support and Emby's environment paths).
+### Changed
+- Disabled `PreferHardwareGpuEncoding` by default to prevent NVENC segmentation faults on older NVIDIA drivers (e.g., 470.x).
+- Increased default low-priority thread count per encode to `8` and raised the configurable thread cap in Settings to `32` for high-core servers.
+
 ## [1.1.0] - 2026-12-09
 ### Added
 - **Built-in pure C# Red Book CD+G decoder (`CdgDecoder`)**: Decodes `.cdg` graphics frames directly in memory and pipes raw frames into Emby's own bundled FFmpeg whenever FFmpeg lacks the native `cdg` demuxer—delivering universal zero-setup compatibility across Windows, Linux, Docker, and NAS without bundling OS-specific FFmpeg binaries.

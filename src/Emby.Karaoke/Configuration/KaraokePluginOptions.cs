@@ -7,11 +7,23 @@ namespace Emby.Karaoke.Configuration
 {
     public sealed class KaraokePluginOptions : EditableOptionsBase
     {
-        public override string EditorTitle => "Emby Karaoke Settings";
+        public static string PluginVersionString =>
+            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.0.0";
+
+        public override string EditorTitle => $"Emby Karaoke Settings (v{PluginVersionString})";
 
         public override string EditorDescription =>
-            "Configure your karaoke archive folder (zipped CDG+MP3, loose CDG+MP3, and video files) and the dedicated Home Videos library mirror. " +
-            "After saving settings, run Scheduled Tasks -> Karaoke -> Sync Karaoke Library.";
+            $"Installed version: v{PluginVersionString}. Configure your karaoke archive folder (zipped CDG+MP3, loose CDG+MP3, and video files) and dedicated Home Videos library mirror. " +
+            "Uncached CDG tracks stream progressively within ~1-2 seconds while saving to the shared LRU cache for instant replays.";
+
+        [DisplayName("Installed Plugin Version")]
+        [Description("Currently loaded Emby Karaoke plugin assembly version.")]
+        [ReadOnly(true)]
+        public string InstalledVersion
+        {
+            get => $"v{PluginVersionString}";
+            set { }
+        }
 
         [DisplayName("Karaoke Archive Folder")]
         [Description("Root folder containing your karaoke archive (e.g. M:\\CDG). Original files are never modified.")]
@@ -46,6 +58,10 @@ namespace Emby.Karaoke.Configuration
         [DisplayName("Append '[Karaoke]' to Track Titles")]
         [Description("Adds '[Karaoke]' to the end of each song title so karaoke results are unmistakably marked even in unfiltered Top Results.")]
         public bool IncludeKaraokeLabelInTitle { get; set; } = false;
+
+        [DisplayName("Hide Karaoke from 'Continue Watching'")]
+        [Description("Automatically clears resume progress and hides karaoke tracks from Emby's home screen 'Continue Watching' row for all users.")]
+        public bool HideFromContinueWatching { get; set; } = true;
 
         [DisplayName("Include Zipped CDG+MP3 (.zip)")]
         [Description("Index and play .zip archives containing .cdg graphics and audio tracks.")]
@@ -83,15 +99,16 @@ namespace Emby.Karaoke.Configuration
         public int MaxConcurrentEncodes { get; set; } = 2;
 
         [DisplayName("Max CPU Threads per Encode")]
-        [Description("Limits CPU threads per low-priority x264 encode so karaoke never lags Movies/TV streaming (recommended 2).")]
+        [Description("Limits CPU threads per low-priority x264 encode so karaoke never lags Movies/TV streaming (default 8; up to 32 on high-core servers).")]
         [MinValue(1)]
-        [MaxValue(8)]
+        [MaxValue(32)]
         [IsAdvanced]
-        public int MaxThreadsPerEncode { get; set; } = 2;
+        public int MaxThreadsPerEncode { get; set; } = 8;
 
         [DisplayName("Prefer Hardware GPU Encoding (NVENC)")]
-        [Description("Automatically uses GPU hardware encoding (h264_nvenc) if supported by FFmpeg, with automatic fallback to low-priority CPU x264.")]
-        public bool PreferHardwareGpuEncoding { get; set; } = true;
+        [Description("Optional: try NVIDIA h264_nvenc before CPU x264. Keep off on older NVIDIA drivers (e.g. 470.x) where FFmpeg NVENC may segfault.")]
+        [IsAdvanced]
+        public bool PreferHardwareGpuEncoding { get; set; } = false;
 
         [DisplayName("FFmpeg Executable Override (Optional)")]
         [Description("Leave blank to use Emby's own bundled FFmpeg automatically. Our built-in pure C# CD+G decoder works with Emby's bundled FFmpeg on Windows, Linux, Docker, and NAS with no external FFmpeg required.")]
@@ -120,8 +137,8 @@ namespace Emby.Karaoke.Configuration
         [IsAdvanced]
         public int FrameRate { get; set; } = 15;
 
-        [DisplayName("Audio Bitrate (kbps)")]
-        [Description("AAC audio bitrate for transcoded CDG tracks (default 192 kbps).")]
+        [DisplayName("Fallback Audio Bitrate (kbps)")]
+        [Description("MP3/M4A/AAC karaoke audio is stream-copied directly (-c:a copy) with zero re-encoding. This AAC bitrate is only used as a fallback for loose WAV/OGG/FLAC pairs (default 192 kbps).")]
         [MinValue(96)]
         [MaxValue(320)]
         [IsAdvanced]
