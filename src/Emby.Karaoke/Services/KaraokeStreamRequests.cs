@@ -4,6 +4,7 @@ using MediaBrowser.Model.Services;
 namespace Emby.Karaoke.Services
 {
     [Route("/Karaoke/Stream/{TrackId}.mp4", "GET,HEAD", Summary = "Streams an on-demand transcoded or cached CDG+MP3 karaoke MP4 track.")]
+    [Unauthenticated]
     public sealed class GetKaraokeStream : IReturnVoid
     {
         public string TrackId { get; set; }
