@@ -51,6 +51,8 @@ namespace Emby.Karaoke.Services
                 CacheDirectory = runtime?.GetEffectiveCachePath(opts) ?? opts.CacheDirectory,
                 ResolvedFfmpegPath = runtime?.ResolvedFfmpegPath ?? string.Empty,
                 FfmpegSupportsCdg = runtime?.HasCdgFfmpegSupport ?? false,
+                CdgDecodeMode = (runtime?.HasCdgFfmpegSupport ?? false) ? "ffmpeg-native" : "builtin-csharp-decoder",
+                FfmpegSupportsNvenc = runtime?.HasNvencSupport ?? false,
                 TranscodeExecutionsSinceStartup = runtime?.GetTranscodeManager().TranscodeExecutions ?? 0
             };
         }

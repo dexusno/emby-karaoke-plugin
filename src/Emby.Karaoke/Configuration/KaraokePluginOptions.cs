@@ -77,37 +77,48 @@ namespace Emby.Karaoke.Configuration
         public int MaxCacheSizeMegabytes { get; set; } = 10240;
 
         [DisplayName("Max Concurrent FFmpeg Encodes")]
-        [Description("Caps simultaneous on-demand CDG transcodes across all users to protect server CPU (recommended 2-4).")]
+        [Description("Caps simultaneous on-demand CDG transcodes across all users to protect server CPU/GPU (recommended 2).")]
         [MinValue(1)]
         [MaxValue(16)]
-        public int MaxConcurrentEncodes { get; set; } = 4;
+        public int MaxConcurrentEncodes { get; set; } = 2;
+
+        [DisplayName("Max CPU Threads per Encode")]
+        [Description("Limits CPU threads per low-priority x264 encode so karaoke never lags Movies/TV streaming (recommended 2).")]
+        [MinValue(1)]
+        [MaxValue(8)]
+        [IsAdvanced]
+        public int MaxThreadsPerEncode { get; set; } = 2;
+
+        [DisplayName("Prefer Hardware GPU Encoding (NVENC)")]
+        [Description("Automatically uses GPU hardware encoding (h264_nvenc) if supported by FFmpeg, with automatic fallback to low-priority CPU x264.")]
+        public bool PreferHardwareGpuEncoding { get; set; } = true;
 
         [DisplayName("FFmpeg Executable Override (Optional)")]
-        [Description("Leave blank to auto-detect Emby's bundled FFmpeg (or system PATH ffmpeg if Emby's build omits the 'cdg' demuxer).")]
+        [Description("Leave blank to use Emby's own bundled FFmpeg automatically. Our built-in pure C# CD+G decoder works with Emby's bundled FFmpeg on Windows, Linux, Docker, and NAS with no external FFmpeg required.")]
         [EditFilePicker]
         [IsAdvanced]
         public string FfmpegPathOverride { get; set; } = string.Empty;
 
         [DisplayName("CDG Video Width (px)")]
-        [Description("Output video width for transcoded CDG graphics (default 1280 for crisp 720p nearest-neighbor scaling).")]
+        [Description("Output video width for transcoded CDG graphics (default 600 = exact 2x sharp pixel scale of native 300x216 CD+G for ultra-fast low-CPU encoding).")]
         [MinValue(300)]
         [MaxValue(1920)]
         [IsAdvanced]
-        public int OutputWidth { get; set; } = 1280;
+        public int OutputWidth { get; set; } = 600;
 
         [DisplayName("CDG Video Height (px)")]
-        [Description("Output video height for transcoded CDG graphics (default 720).")]
+        [Description("Output video height for transcoded CDG graphics (default 432 = exact 2x scale of native 300x216 CD+G).")]
         [MinValue(216)]
         [MaxValue(1080)]
         [IsAdvanced]
-        public int OutputHeight { get; set; } = 720;
+        public int OutputHeight { get; set; } = 432;
 
         [DisplayName("CDG Frame Rate (fps)")]
-        [Description("Output frame rate for transcoded CDG video (default 30).")]
-        [MinValue(15)]
+        [Description("Output frame rate for transcoded CDG video (default 15 fps — smooth lyrics with ~8x less CPU than 720p30).")]
+        [MinValue(10)]
         [MaxValue(60)]
         [IsAdvanced]
-        public int FrameRate { get; set; } = 30;
+        public int FrameRate { get; set; } = 15;
 
         [DisplayName("Audio Bitrate (kbps)")]
         [Description("AAC audio bitrate for transcoded CDG tracks (default 192 kbps).")]

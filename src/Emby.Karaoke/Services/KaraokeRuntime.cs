@@ -33,12 +33,16 @@ namespace Emby.Karaoke.Services
 
         public static KaraokeRuntime Current { get; private set; }
 
-        public string ResolvedFfmpegPath => FfmpegResolver.ResolveFfmpegWithCdgSupport(
+        public FfmpegCapabilitiesInfo ResolvedFfmpeg => FfmpegResolver.ResolveBestFfmpeg(
             Plugin.Instance?.GetCurrentOptions().FfmpegPathOverride,
             _ffmpegManager?.FfmpegConfiguration?.EncoderPath,
             msg => _logger.Warn("[Karaoke] {0}", msg));
 
-        public bool HasCdgFfmpegSupport => FfmpegResolver.SupportsCdgDemuxer(ResolvedFfmpegPath);
+        public string ResolvedFfmpegPath => ResolvedFfmpeg.ExecutablePath;
+
+        public bool HasCdgFfmpegSupport => ResolvedFfmpeg.SupportsCdgDemuxer;
+
+        public bool HasNvencSupport => ResolvedFfmpeg.SupportsNvenc;
 
         public string GetPluginDataDirectory()
         {
@@ -88,13 +92,13 @@ namespace Emby.Karaoke.Services
         {
             EnsureInitialized();
 
-            string ffmpeg = ResolvedFfmpegPath;
-            bool cdgOk = FfmpegResolver.SupportsCdgDemuxer(ffmpeg);
+            FfmpegCapabilitiesInfo caps = ResolvedFfmpeg;
             _logger.Info(
-                "[Karaoke] Started. Indexed tracks: {0}. FFmpeg: '{1}' (CDG demuxer: {2}).",
+                "[Karaoke] Started v1.1.0. Indexed tracks: {0}. FFmpeg: '{1}' (CDG mode: {2}, NVENC GPU: {3}).",
                 _indexStore.Count,
-                ffmpeg,
-                cdgOk ? "available" : "MISSING - install standard FFmpeg or set FFmpeg Executable Override in plugin settings");
+                caps.ExecutablePath,
+                caps.SupportsCdgDemuxer ? "native ffmpeg cdg demuxer" : "built-in pure C# CD+G decoder -> Emby FFmpeg pipe",
+                caps.SupportsNvenc ? "available" : "cpu fallback (-threads 2, BelowNormal)");
         }
 
         private void EnsureInitialized()
@@ -133,12 +137,17 @@ namespace Emby.Karaoke.Services
         private TranscodeOptions BuildTranscodeOptions()
         {
             KaraokePluginOptions opts = Plugin.Instance?.GetCurrentOptions() ?? new KaraokePluginOptions();
+            FfmpegCapabilitiesInfo caps = ResolvedFfmpeg;
             return new TranscodeOptions
             {
-                FfmpegExecutablePath = ResolvedFfmpegPath,
+                FfmpegExecutablePath = caps.ExecutablePath,
+                FfmpegSupportsCdgDemuxer = caps.SupportsCdgDemuxer,
+                PreferHardwareGpuEncoding = opts.PreferHardwareGpuEncoding,
+                FfmpegSupportsNvenc = caps.SupportsNvenc,
                 CacheDirectory = GetEffectiveCachePath(opts),
                 MaxCacheSizeMegabytes = opts.MaxCacheSizeMegabytes,
                 MaxConcurrentEncodes = opts.MaxConcurrentEncodes,
+                MaxThreadsPerEncode = opts.MaxThreadsPerEncode,
                 OutputWidth = opts.OutputWidth,
                 OutputHeight = opts.OutputHeight,
                 FrameRate = opts.FrameRate,

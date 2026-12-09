@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -26,6 +25,7 @@ namespace Emby.Karaoke.Core.Transcoding
         private readonly object _evictionLock = new object();
         private SemaphoreSlim _concurrencyGate;
         private int _configuredConcurrency;
+        private volatile bool _nvencFailedOnce;
         private bool _disposed;
 
         public KaraokeTranscodeManager(
@@ -111,7 +111,6 @@ namespace Emby.Karaoke.Core.Transcoding
                     () => ExecuteDedupedTranscodeAsync(track, options, cachePath, inFlightKey),
                     LazyThreadSafetyMode.ExecutionAndPublication));
 
-            // Allow caller's cancellation token to cancel waiting without killing an in-flight shared encode needed by other users
             Task<string> encodeTask = lazyTask.Value;
             if (!cancellationToken.CanBeCanceled)
             {
@@ -202,7 +201,6 @@ namespace Emby.Karaoke.Core.Transcoding
             string workDir = Path.Combine(options.CacheDirectory, ".work", $"{track.TrackId}_{Guid.NewGuid():N}");
             try
             {
-                // Double-check cache after acquiring semaphore
                 if (IsCacheValid(finalCachePath, track.LastWriteUtcTicks))
                 {
                     TouchLruTimestamp(finalCachePath);
@@ -229,12 +227,30 @@ namespace Emby.Karaoke.Core.Transcoding
                 }
 
                 string tempOutputMp4 = Path.Combine(workDir, "output.mp4");
-                string ffmpegArgs = BuildFfmpegArguments(cdgPath, audioPath, tempOutputMp4, options);
+                bool useBuiltInCdgDecoder = !options.FfmpegSupportsCdgDemuxer;
+                bool tryNvenc = options.PreferHardwareGpuEncoding && options.FfmpegSupportsNvenc && !_nvencFailedOnce;
 
-                _logInfo?.Invoke($"Transcoding karaoke track '{track.Artist} - {track.Title}' ({track.TrackId}) via '{options.FfmpegExecutablePath}'");
                 var sw = Stopwatch.StartNew();
 
-                await RunFfmpegAsync(options.FfmpegExecutablePath, ffmpegArgs, options.TimeoutSeconds).ConfigureAwait(false);
+                if (tryNvenc)
+                {
+                    try
+                    {
+                        _logInfo?.Invoke($"Transcoding '{track.Artist} - {track.Title}' ({track.TrackId}) with GPU (h264_nvenc), cdgMode={(useBuiltInCdgDecoder ? "C#-pipe" : "ffmpeg-native")}");
+                        await EncodeOnceAsync(cdgPath, audioPath, tempOutputMp4, options, useBuiltInCdgDecoder, useNvenc: true).ConfigureAwait(false);
+                    }
+                    catch (Exception gpuEx)
+                    {
+                        _nvencFailedOnce = true;
+                        _logInfo?.Invoke($"GPU h264_nvenc unavailable for CDG encode ({gpuEx.Message}); falling back cleanly to low-priority CPU x264 (-threads {Math.Max(1, options.MaxThreadsPerEncode)}).");
+                        await EncodeOnceAsync(cdgPath, audioPath, tempOutputMp4, options, useBuiltInCdgDecoder, useNvenc: false).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    _logInfo?.Invoke($"Transcoding '{track.Artist} - {track.Title}' ({track.TrackId}) with low-priority x264 (-threads {Math.Max(1, options.MaxThreadsPerEncode)}), cdgMode={(useBuiltInCdgDecoder ? "C#-pipe" : "ffmpeg-native")}");
+                    await EncodeOnceAsync(cdgPath, audioPath, tempOutputMp4, options, useBuiltInCdgDecoder, useNvenc: false).ConfigureAwait(false);
+                }
 
                 sw.Stop();
                 var outInfo = new FileInfo(tempOutputMp4);
@@ -243,7 +259,6 @@ namespace Emby.Karaoke.Core.Transcoding
                     throw new InvalidOperationException($"FFmpeg completed without producing a valid MP4 output for track '{track.TrackId}'.");
                 }
 
-                // Atomic replace into shared cache
                 string tempStaged = finalCachePath + $".{Guid.NewGuid():N}.tmp";
                 File.Move(tempOutputMp4, tempStaged);
                 try
@@ -293,10 +308,31 @@ namespace Emby.Karaoke.Core.Transcoding
             }
         }
 
-        public static string BuildFfmpegArguments(string cdgPath, string audioPath, string outputMp4Path, TranscodeOptions options)
+        private static async Task EncodeOnceAsync(
+            string cdgPath,
+            string audioPath,
+            string outputMp4Path,
+            TranscodeOptions options,
+            bool useBuiltInCdgDecoder,
+            bool useNvenc)
+        {
+            if (useBuiltInCdgDecoder)
+            {
+                string args = BuildFfmpegPipeArguments(audioPath, outputMp4Path, options, useNvenc);
+                await RunFfmpegWithCdgPipeAsync(options.FfmpegExecutablePath, args, cdgPath, options.FrameRate, options.TimeoutSeconds).ConfigureAwait(false);
+            }
+            else
+            {
+                string args = BuildFfmpegArguments(cdgPath, audioPath, outputMp4Path, options, useNvenc);
+                await RunFfmpegAsync(options.FfmpegExecutablePath, args, options.TimeoutSeconds).ConfigureAwait(false);
+            }
+        }
+
+        public static string BuildFfmpegArguments(string cdgPath, string audioPath, string outputMp4Path, TranscodeOptions options, bool useNvenc = false)
         {
             var sb = new StringBuilder();
-            sb.Append("-y -hide_banner -loglevel error ");
+            int threads = Math.Max(1, Math.Min(8, options.MaxThreadsPerEncode));
+            sb.AppendFormat(CultureInfo.InvariantCulture, "-y -hide_banner -loglevel error -threads {0} ", threads);
 
             if (Math.Abs(options.CdgSyncOffsetSeconds) > 0.001)
             {
@@ -304,26 +340,67 @@ namespace Emby.Karaoke.Core.Transcoding
             }
 
             sb.AppendFormat(CultureInfo.InvariantCulture, "-i \"{0}\" -i \"{1}\" ", cdgPath, audioPath);
+            AppendVideoAndAudioOutputArgs(sb, outputMp4Path, options, useNvenc);
+            return sb.ToString();
+        }
 
+        public static string BuildFfmpegPipeArguments(string audioPath, string outputMp4Path, TranscodeOptions options, bool useNvenc = false)
+        {
+            var sb = new StringBuilder();
+            int threads = Math.Max(1, Math.Min(8, options.MaxThreadsPerEncode));
+            int fps = Math.Max(10, Math.Min(60, options.FrameRate));
+
+            sb.AppendFormat(CultureInfo.InvariantCulture, "-y -hide_banner -loglevel error -threads {0} ", threads);
+
+            if (Math.Abs(options.CdgSyncOffsetSeconds) > 0.001)
+            {
+                sb.AppendFormat(CultureInfo.InvariantCulture, "-itsoffset {0:0.###} ", options.CdgSyncOffsetSeconds);
+            }
+
+            sb.AppendFormat(
+                CultureInfo.InvariantCulture,
+                "-f rawvideo -pix_fmt rgb24 -s {0}x{1} -r {2} -i pipe:0 -i \"{3}\" ",
+                CdgDecoder.Width,
+                CdgDecoder.Height,
+                fps,
+                audioPath);
+
+            AppendVideoAndAudioOutputArgs(sb, outputMp4Path, options, useNvenc);
+            return sb.ToString();
+        }
+
+        private static void AppendVideoAndAudioOutputArgs(StringBuilder sb, string outputMp4Path, TranscodeOptions options, bool useNvenc)
+        {
             int width = Math.Max(300, options.OutputWidth);
             int height = Math.Max(216, options.OutputHeight);
-            int fps = Math.Max(15, Math.Min(60, options.FrameRate));
+            int fps = Math.Max(10, Math.Min(60, options.FrameRate));
             int crf = Math.Max(14, Math.Min(35, options.Crf));
             int audioKbps = Math.Max(96, Math.Min(320, options.AudioBitrateKbps));
             string preset = string.IsNullOrWhiteSpace(options.VideoPreset) ? "ultrafast" : options.VideoPreset.Trim();
 
+            sb.AppendFormat(CultureInfo.InvariantCulture, "-vf \"scale={0}:{1}:flags=neighbor\" -r {2} ", width, height, fps);
+
+            if (useNvenc)
+            {
+                sb.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    "-c:v h264_nvenc -preset p1 -cq {0} -pix_fmt yuv420p ",
+                    crf);
+            }
+            else
+            {
+                sb.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    "-c:v libx264 -preset {0} -tune stillimage -crf {1} -pix_fmt yuv420p ",
+                    preset,
+                    crf);
+            }
+
             sb.AppendFormat(
                 CultureInfo.InvariantCulture,
-                "-vf \"scale={0}:{1}:flags=neighbor\" -r {2} -c:v libx264 -preset {3} -crf {4} -pix_fmt yuv420p -c:a aac -b:a {5}k -movflags +faststart -shortest \"{6}\"",
-                width,
-                height,
-                fps,
-                preset,
-                crf,
+                "-c:a aac -b:a {0}k -movflags +faststart -shortest \"{1}\"",
                 audioKbps,
                 outputMp4Path);
-
-            return sb.ToString();
         }
 
         private static (string CdgPath, string AudioPath) ExtractCdgAndAudioFromZip(string zipPath, string workDir)
@@ -382,11 +459,15 @@ namespace Emby.Karaoke.Core.Transcoding
                 RedirectStandardError = true
             };
 
+            FfmpegResolver.ApplyEmbyFfmpegEnvironment(psi, ffmpegPath);
+
             using var proc = Process.Start(psi);
             if (proc == null)
             {
                 throw new InvalidOperationException($"Unable to start FFmpeg process at '{ffmpegPath}'.");
             }
+
+            TryLowerProcessPriority(proc);
 
             Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
             Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
@@ -416,6 +497,99 @@ namespace Emby.Karaoke.Core.Transcoding
             {
                 string detail = string.IsNullOrWhiteSpace(stderr) ? $"exit code {proc.ExitCode}" : stderr.Trim();
                 throw new InvalidOperationException($"FFmpeg failed ({proc.ExitCode}): {detail}");
+            }
+        }
+
+        private static async Task RunFfmpegWithCdgPipeAsync(
+            string ffmpegPath,
+            string arguments,
+            string cdgPath,
+            int targetFps,
+            int timeoutSeconds)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = ffmpegPath,
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+
+            FfmpegResolver.ApplyEmbyFfmpegEnvironment(psi, ffmpegPath);
+
+            using var proc = Process.Start(psi);
+            if (proc == null)
+            {
+                throw new InvalidOperationException($"Unable to start FFmpeg process at '{ffmpegPath}'.");
+            }
+
+            TryLowerProcessPriority(proc);
+
+            Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
+            Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
+
+            var exitTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            proc.EnableRaisingEvents = true;
+            proc.Exited += (_, __) => exitTcs.TrySetResult(true);
+
+            if (proc.HasExited)
+            {
+                exitTcs.TrySetResult(true);
+            }
+
+            using var cts = new CancellationTokenSource(Math.Max(30, timeoutSeconds) * 1000);
+            try
+            {
+                var decoder = new CdgDecoder();
+                using (var cdgStream = new FileStream(cdgPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    try
+                    {
+                        await decoder.DecodeToRawRgb24StreamAsync(cdgStream, proc.StandardInput.BaseStream, targetFps, cts.Token).ConfigureAwait(false);
+                    }
+                    catch (IOException)
+                    {
+                        // FFmpeg may close stdin early due to -shortest when audio ends before CDG padding finishes
+                    }
+                }
+
+                try { proc.StandardInput.Close(); } catch { }
+
+                Task completed = await Task.WhenAny(exitTcs.Task, Task.Delay(Timeout.Infinite, cts.Token)).ConfigureAwait(false);
+                if (completed != exitTcs.Task)
+                {
+                    try { proc.Kill(); } catch { }
+                    throw new TimeoutException($"FFmpeg CDG-pipe transcode timed out after {timeoutSeconds} seconds.");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                try { proc.Kill(); } catch { }
+                throw new TimeoutException($"FFmpeg CDG-pipe transcode timed out after {timeoutSeconds} seconds.");
+            }
+
+            string stderr = await stderrTask.ConfigureAwait(false);
+            await stdoutTask.ConfigureAwait(false);
+
+            if (proc.ExitCode != 0)
+            {
+                string detail = string.IsNullOrWhiteSpace(stderr) ? $"exit code {proc.ExitCode}" : stderr.Trim();
+                throw new InvalidOperationException($"FFmpeg failed ({proc.ExitCode}): {detail}");
+            }
+        }
+
+        private static void TryLowerProcessPriority(Process proc)
+        {
+            try
+            {
+                proc.PriorityClass = ProcessPriorityClass.BelowNormal;
+            }
+            catch
+            {
+                // Non-fatal if OS/container disallows priority change
             }
         }
 

@@ -26,6 +26,8 @@ namespace Emby.Karaoke.Services
         public string CacheDirectory { get; set; }
         public string ResolvedFfmpegPath { get; set; }
         public bool FfmpegSupportsCdg { get; set; }
+        public string CdgDecodeMode { get; set; }
+        public bool FfmpegSupportsNvenc { get; set; }
         public int TranscodeExecutionsSinceStartup { get; set; }
     }
 }

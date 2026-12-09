@@ -6,13 +6,17 @@ namespace Emby.Karaoke.Core.Transcoding
     public sealed class TranscodeOptions
     {
         public string FfmpegExecutablePath { get; set; } = "ffmpeg";
+        public bool FfmpegSupportsCdgDemuxer { get; set; } = true;
+        public bool PreferHardwareGpuEncoding { get; set; } = true;
+        public bool FfmpegSupportsNvenc { get; set; } = false;
         public string CacheDirectory { get; set; } = string.Empty;
-        public long MaxCacheSizeMegabytes { get; set; } = 10240; // 10 GB default
-        public int MaxConcurrentEncodes { get; set; } = 4;
-        public int OutputWidth { get; set; } = 1280;
-        public int OutputHeight { get; set; } = 720;
-        public int FrameRate { get; set; } = 30;
-        public int Crf { get; set; } = 23;
+        public long MaxCacheSizeMegabytes { get; set; } = 10240; // 10 GB (~2,000+ songs at 600x432@15fps)
+        public int MaxConcurrentEncodes { get; set; } = 2;
+        public int MaxThreadsPerEncode { get; set; } = 2;
+        public int OutputWidth { get; set; } = 600;
+        public int OutputHeight { get; set; } = 432;
+        public int FrameRate { get; set; } = 15;
+        public int Crf { get; set; } = 24;
         public string VideoPreset { get; set; } = "ultrafast";
         public int AudioBitrateKbps { get; set; } = 192;
         public double CdgSyncOffsetSeconds { get; set; } = 0.0;
@@ -31,7 +35,6 @@ namespace Emby.Karaoke.Core.Transcoding
                 AudioBitrateKbps,
                 CdgSyncOffsetSeconds);
 
-            // Short deterministic tag safe for filenames
             unchecked
             {
                 uint hash = 2166136261;
