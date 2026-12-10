@@ -300,21 +300,22 @@ namespace Emby.Karaoke.Tasks
                         }
 
                         var targetedRefresh = CreateFastLocalRefreshOptions(MetadataRefreshMode.FullRefresh);
+                        var noopProgress = new Progress<double>(_ => { });
 
                         if (hasUnindexedArtistFolder && targetFolder != null)
                         {
-                            await targetFolder.ValidateChildren(null, cancellationToken, targetedRefresh, recursive: true).ConfigureAwait(false);
+                            await targetFolder.ValidateChildren(noopProgress, cancellationToken, targetedRefresh, recursive: true).ConfigureAwait(false);
                         }
                         else
                         {
                             foreach (Folder folder in foldersToRefresh)
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                await folder.ValidateChildren(null, cancellationToken, targetedRefresh, recursive: false).ConfigureAwait(false);
+                                await folder.ValidateChildren(noopProgress, cancellationToken, targetedRefresh, recursive: false).ConfigureAwait(false);
                             }
                         }
 
-                        await _providerManager.WaitForRefreshQueue(null, cancellationToken).ConfigureAwait(false);
+                        await _providerManager.WaitForRefreshQueue(noopProgress, cancellationToken).ConfigureAwait(false);
                         dbItems = QueryKaraokeVideoItems(karaokeLibraryId, cancellationToken);
                         missingStrms = FindMissingStrmPaths(dbItems, expectedByStrmPath);
                     }

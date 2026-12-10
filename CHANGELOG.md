@@ -2,6 +2,10 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.7.2] - 2026-12-10
+### Fixed
+- **Fixed Emby 4.10 `ProviderManager.WaitForRefreshQueue` `NullReferenceException`**: Emby 4.10's `ProviderManager.ReportToListeners` throws a `NullReferenceException` when `null` is passed as the `IProgress<double>` argument. Replaced every `WaitForRefreshQueue` and `ValidateChildren` call in `KaraokeLibrarySyncTask` with non-null `Progress<double>` instances so the task never crashes at queue completion and smoothly drives the Dashboard progress bar all the way to 100%.
+
 ## [1.2.7.1] - 2026-12-10
 ### Fixed
 - **Eliminated Artist-Name Diacritic & Repeated-Word Language False Positives (`KaraokeLanguageResolver`)**:
