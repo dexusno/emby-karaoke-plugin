@@ -36,6 +36,7 @@ namespace Emby.Karaoke.Services
         private KaraokeTranscodeManager _transcodeManager;
         private bool _userDataHooked;
         private bool _refreshHooked;
+        private int _pluginRefreshActiveCount;
         private long _lastPluginTriggeredRefreshTicks;
 
         public KaraokeRuntime(
@@ -114,6 +115,21 @@ namespace Emby.Karaoke.Services
             return _transcodeManager;
         }
 
+        public void BeginPluginRefresh()
+        {
+            Interlocked.Increment(ref _pluginRefreshActiveCount);
+            Interlocked.Exchange(ref _lastPluginTriggeredRefreshTicks, DateTime.UtcNow.Ticks);
+        }
+
+        public void EndPluginRefresh()
+        {
+            Interlocked.Exchange(ref _lastPluginTriggeredRefreshTicks, DateTime.UtcNow.Ticks);
+            if (Interlocked.Decrement(ref _pluginRefreshActiveCount) < 0)
+            {
+                Interlocked.Exchange(ref _pluginRefreshActiveCount, 0);
+            }
+        }
+
         public void NotifySyncTriggeredRefresh()
         {
             Interlocked.Exchange(ref _lastPluginTriggeredRefreshTicks, DateTime.UtcNow.Ticks);
@@ -155,9 +171,14 @@ namespace Emby.Karaoke.Services
                     return;
                 }
 
-                // Ignore refreshes triggered by our own KaraokeLibrarySyncTask (20s cooldown prevents loops)
+                // Ignore refreshes while our own KaraokeLibrarySyncTask is actively refreshing (plus 15s grace window)
+                if (Volatile.Read(ref _pluginRefreshActiveCount) > 0)
+                {
+                    return;
+                }
+
                 long lastTicks = Interlocked.Read(ref _lastPluginTriggeredRefreshTicks);
-                if (lastTicks > 0 && (DateTime.UtcNow - new DateTime(lastTicks, DateTimeKind.Utc)).TotalSeconds < 20)
+                if (lastTicks > 0 && (DateTime.UtcNow - new DateTime(lastTicks, DateTimeKind.Utc)).TotalSeconds < 15)
                 {
                     return;
                 }

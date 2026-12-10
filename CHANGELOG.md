@@ -2,6 +2,11 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.5] - 2026-12-10
+### Changed
+- **End-to-End True 100% Scheduled Task Progress**: `Sync Karaoke Library` now runs and awaits Emby's targeted Karaoke library metadata & vendor artwork refresh (`ValidateChildren` + `WaitForRefreshQueue`, spanning 45%–100% of the progress bar) instead of firing-and-forgetting at 100% before Emby finishes reading `.nfo` titles and `.png` vendor cards. When the scheduled task reaches 100%, every track title and vendor artwork card is genuinely complete in Emby.
+- **Improved Refresh Loop Guard**: Replaced the fixed 20-second cooldown with an active refresh counter (`BeginPluginRefresh`/`EndPluginRefresh`) so long initial 27,000+ track refreshes never trigger a redundant second sync when Emby completes.
+
 ## [1.2.4] - 2026-12-10
 ### Added
 - **Per-File & Per-Folder Fault-Tolerant Sync (`KaraokeArchiveScanner`, `KaraokeMirrorSync`)**: Isolated exceptions on individual malformed, unreadable, or locked files/folders with capped `[Karaoke]` warning logs so a single bad file in any user's archive never aborts indexing of the remaining viable tracks.

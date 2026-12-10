@@ -113,7 +113,7 @@ namespace Emby.Karaoke.Tasks
             var (tracks, scannedFiles, skippedInvalid) = scanner.Scan(
                 options.ArchivePath,
                 scanOptions,
-                p => progress?.Report(2 + (p * 43.0)),
+                p => progress?.Report(2 + (p * 18.0)),
                 cancellationToken,
                 msg => _logger.Warn("[Karaoke] {0}", msg));
 
@@ -123,7 +123,7 @@ namespace Emby.Karaoke.Tasks
             phaseSw.Restart();
             runtime.GetIndexStore().ReplaceAllAndSave(tracks);
             double indexSec = phaseSw.Elapsed.TotalSeconds;
-            progress?.Report(50);
+            progress?.Report(25);
 
             phaseSw.Restart();
             var mirrorSync = new KaraokeMirrorSync();
@@ -143,11 +143,12 @@ namespace Emby.Karaoke.Tasks
             var (written, unchanged, removed) = mirrorSync.Sync(
                 tracks,
                 syncOptions,
-                p => progress?.Report(50 + (p * 35.0)),
+                p => progress?.Report(25 + (p * 20.0)),
                 cancellationToken,
                 msg => _logger.Warn("[Karaoke] {0}", msg));
 
             double mirrorSec = phaseSw.Elapsed.TotalSeconds;
+            progress?.Report(45);
             totalSw.Stop();
 
             long? karaokeLibraryId = FindKaraokeLibraryId(mirrorPath);
@@ -182,7 +183,7 @@ namespace Emby.Karaoke.Tasks
             if ((written > 0 || removed > 0 || libraryCreated) && karaokeLibraryId.HasValue)
             {
                 _logger.Info(
-                    "[Karaoke] Queueing targeted refresh for Karaoke library ID {0} only (remote probing and thumbnail extraction disabled).",
+                    "[Karaoke] Running targeted Emby metadata & artwork refresh for Karaoke library ID {0} only (waiting for full completion before reporting 100%).",
                     karaokeLibraryId.Value);
 
                 var refreshOptions = new MetadataRefreshOptions(_fileSystem)
@@ -196,8 +197,43 @@ namespace Emby.Karaoke.Tasks
                     IsAutomated = true
                 };
 
-                runtime.NotifySyncTriggeredRefresh();
-                _providerManager.QueueRefresh(karaokeLibraryId.Value, refreshOptions, RefreshPriority.Normal);
+                var refreshSw = Stopwatch.StartNew();
+                runtime.BeginPluginRefresh();
+                try
+                {
+                    var embyProgress = new Progress<double>(p =>
+                    {
+                        double clamped = Math.Max(0.0, Math.Min(100.0, p));
+                        progress?.Report(45.0 + (clamped * 0.50));
+                    });
+
+                    Folder karaokeFolder = _libraryManager.GetItemById(karaokeLibraryId.Value) as Folder;
+                    if (karaokeFolder != null)
+                    {
+                        await karaokeFolder.ValidateChildren(embyProgress, cancellationToken, refreshOptions, recursive: true).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        _providerManager.QueueRefresh(karaokeLibraryId.Value, refreshOptions, RefreshPriority.Normal);
+                    }
+
+                    // Also await any residual queued local metadata/image refreshes so 100% truly means all titles & vendor cards are ready
+                    var queueProgress = new Progress<double>(p =>
+                    {
+                        double clamped = Math.Max(0.0, Math.Min(100.0, p));
+                        progress?.Report(95.0 + (clamped * 0.04));
+                    });
+
+                    await _providerManager.WaitForRefreshQueue(queueProgress, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    runtime.EndPluginRefresh();
+                    refreshSw.Stop();
+                    _logger.Info(
+                        "[Karaoke] Emby Karaoke metadata & artwork refresh finished in {0:0.00}s.",
+                        refreshSw.Elapsed.TotalSeconds);
+                }
             }
             else if (written > 0 || removed > 0)
             {
