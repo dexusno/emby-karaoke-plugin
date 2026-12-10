@@ -203,7 +203,7 @@ namespace Emby.Karaoke.Core.Library
 
                     if (options.WriteNfoFiles)
                     {
-                        string nfoContent = BuildNfoContent(item.Track, options.IncludeKaraokeLabelInTitle, options.IndexArtistsAsPeople, item.Vendor);
+                        string nfoContent = BuildNfoContent(item.Track, options.IncludeKaraokeLabelInTitle, options.IndexArtistsAsPeople, item.Vendor, options.DefaultLanguage);
                         if (WriteIfChanged(item.NfoPath, nfoContent))
                         {
                             Interlocked.Increment(ref written);
@@ -275,9 +275,12 @@ namespace Emby.Karaoke.Core.Library
             return $"{normalizedBase}/emby/Karaoke/Stream/{track.TrackId}.mp4{query}";
         }
 
-        public static string BuildNfoContent(KaraokeTrack track, bool includeKaraokeLabelInTitle, bool indexArtistsAsPeople = false, KaraokeVendorInfo vendor = null)
+        public static string BuildNfoContent(KaraokeTrack track, bool includeKaraokeLabelInTitle, bool indexArtistsAsPeople = false, KaraokeVendorInfo vendor = null, string defaultLanguage = "English")
         {
             vendor ??= KaraokeVendorResolver.Resolve(track);
+            string language = !string.IsNullOrWhiteSpace(track.Language)
+                ? track.Language.Trim()
+                : KaraokeLanguageResolver.Resolve(track, defaultLanguage);
 
             string displayTitle = $"{track.Artist} - {track.Title}";
             if (includeKaraokeLabelInTitle)
@@ -295,6 +298,11 @@ namespace Emby.Karaoke.Core.Library
                 $"Artist: {track.Artist}",
                 $"Song: {track.Title}"
             };
+
+            if (!string.IsNullOrWhiteSpace(language))
+            {
+                plotParts.Add($"Language: {language}");
+            }
 
             if (!string.IsNullOrWhiteSpace(track.DiscId))
             {
@@ -320,6 +328,12 @@ namespace Emby.Karaoke.Core.Library
                 new XElement("genre", "Karaoke"),
                 new XElement("tag", "Karaoke"),
                 new XElement("tag", formatTag));
+
+            if (!string.IsNullOrWhiteSpace(language))
+            {
+                root.Add(new XElement("genre", language));
+                root.Add(new XElement("tag", language));
+            }
 
             if (indexArtistsAsPeople && !string.IsNullOrWhiteSpace(track.Artist) && !string.Equals(track.Artist, "Unknown Artist", StringComparison.OrdinalIgnoreCase))
             {

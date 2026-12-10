@@ -45,6 +45,9 @@ namespace Emby.Karaoke.Core.Models
         [DataMember(Order = 13)]
         public string Vendor { get; set; } = string.Empty;
 
+        [DataMember(Order = 14)]
+        public string Language { get; set; } = string.Empty;
+
         public DateTime LastWriteUtc => new DateTime(LastWriteUtcTicks, DateTimeKind.Utc);
     }
 }

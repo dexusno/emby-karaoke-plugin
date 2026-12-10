@@ -2,6 +2,12 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.6] - 2026-12-10
+### Added
+- **Universal Automatic Language Detection (`KaraokeLanguageResolver`)**: Detects 20+ languages (`English`, `Norwegian`, `Swedish`, `Danish`, `Finnish`, `German`, `Spanish`, `French`, `Italian`, `Dutch`, `Portuguese`, `Polish`, `Russian`, `Japanese`, `Korean`, `Chinese`, `Tagalog`, etc.) from standard `<Language>/<Vendor>/<Disc>` folders, legacy paths (`Skandinavisk/NORSK01`, `Skandinavisk/Svensk`), DiscID prefixes (`NORSKMPG*`, `SVENSK*`, `DANSK*`), explicit bracket tags (`[NO]`, `[SV]`, `[ES]`), and Unicode/diacritic cues, with a configurable **Default Archive Language** setting (`English` by default).
+- **1-Click Language Filtering via Genres & Tags**: Writes each song's detected language into both `<genre>` and `<tag>` in `.nfo` so any Emby client can display only Norwegian, Swedish, Danish, or English tracks via **Karaoke → Genres** or **Filter → Genres / Tags**.
+- Documented the recommended universal `<Language>/<Vendor>/<Disc>/` standard folder structure in `README.md`.
+
 ## [1.2.5] - 2026-12-10
 ### Changed
 - **End-to-End True 100% Scheduled Task Progress**: `Sync Karaoke Library` now runs and awaits Emby's targeted Karaoke library metadata & vendor artwork refresh (`ValidateChildren` + `WaitForRefreshQueue`, spanning 45%–100% of the progress bar) instead of firing-and-forgetting at 100% before Emby finishes reading `.nfo` titles and `.png` vendor cards. When the scheduled task reaches 100%, every track title and vendor artwork card is genuinely complete in Emby.

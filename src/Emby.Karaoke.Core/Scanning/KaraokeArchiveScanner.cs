@@ -21,6 +21,7 @@ namespace Emby.Karaoke.Core.Scanning
         public bool IncludeZipCdg { get; set; } = true;
         public bool IncludeLooseCdg { get; set; } = true;
         public int MaxParallelism { get; set; } = 8;
+        public string DefaultLanguage { get; set; } = "English";
     }
 
     public sealed class KaraokeArchiveScanner
@@ -202,6 +203,7 @@ namespace Emby.Karaoke.Core.Scanning
                             };
 
                             track.Vendor = KaraokeVendorResolver.Resolve(track).DisplayName;
+                            track.Language = KaraokeLanguageResolver.Resolve(track, options.DefaultLanguage);
                             tracksBag.Add(track);
                         }
                         catch (OperationCanceledException)

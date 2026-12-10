@@ -291,9 +291,12 @@ namespace Emby.Karaoke.Core.Parsing
             }
 
             string[] segments = dir.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
-            if (segments.Length >= 2 &&
+            bool hasKnownTopContainer = segments.Length >= 2 &&
                 (segments[0].Equals("Main", StringComparison.OrdinalIgnoreCase) ||
-                 segments[0].Equals("Main2", StringComparison.OrdinalIgnoreCase)))
+                 segments[0].Equals("Main2", StringComparison.OrdinalIgnoreCase) ||
+                 !string.IsNullOrEmpty(KaraokeLanguageResolver.Resolve(new KaraokeTrack { RelativePath = segments[0] + "/x.zip" }, string.Empty)));
+
+            if (hasKnownTopContainer)
             {
                 string candidate = segments[1].Trim();
                 if (!string.IsNullOrWhiteSpace(candidate) &&

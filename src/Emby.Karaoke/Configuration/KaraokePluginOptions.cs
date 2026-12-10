@@ -8,7 +8,7 @@ namespace Emby.Karaoke.Configuration
     public sealed class KaraokePluginOptions : EditableOptionsBase
     {
         public static string PluginVersionString =>
-            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.5.0";
+            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.6.0";
 
         public override string EditorTitle => $"Emby Karaoke Settings (v{PluginVersionString})";
 
@@ -58,6 +58,10 @@ namespace Emby.Karaoke.Configuration
         [DisplayName("Append '[Karaoke]' to Track Titles")]
         [Description("Adds '[Karaoke]' to the end of each song title so karaoke results are unmistakably marked even in unfiltered Top Results.")]
         public bool IncludeKaraokeLabelInTitle { get; set; } = false;
+
+        [DisplayName("Default Archive Language")]
+        [Description("Fallback language tag/genre applied when a track's folder path, DiscID prefix, bracket tag (e.g. [NO], [SV], [ES]), or script does not identify another language (default: English; leave blank to omit).")]
+        public string DefaultLanguage { get; set; } = "English";
 
         [DisplayName("Hide Karaoke from 'Continue Watching'")]
         [Description("Automatically clears resume progress and hides karaoke tracks from Emby's home screen 'Continue Watching' row for all users.")]

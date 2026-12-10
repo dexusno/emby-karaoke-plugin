@@ -107,7 +107,8 @@ namespace Emby.Karaoke.Tasks
                 ValidateZipArchivesOnScan = options.ValidateZipArchivesOnScan,
                 IncludeVideos = options.IncludeVideos,
                 IncludeZipCdg = options.IncludeZipCdg,
-                IncludeLooseCdg = options.IncludeLooseCdg
+                IncludeLooseCdg = options.IncludeLooseCdg,
+                DefaultLanguage = options.DefaultLanguage
             };
 
             var (tracks, scannedFiles, skippedInvalid) = scanner.Scan(
@@ -137,7 +138,8 @@ namespace Emby.Karaoke.Tasks
                 IndexArtistsAsPeople = options.IndexArtistsAsPeople,
                 WriteNfoFiles = true,
                 GenerateVendorArtwork = options.GenerateVendorArtwork,
-                ArtworkDirectory = Path.Combine(runtime.GetPluginDataDirectory(), "Artwork")
+                ArtworkDirectory = Path.Combine(runtime.GetPluginDataDirectory(), "Artwork"),
+                DefaultLanguage = options.DefaultLanguage
             };
 
             var (written, unchanged, removed) = mirrorSync.Sync(

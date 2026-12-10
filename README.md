@@ -17,7 +17,8 @@ An official-SDK, `.NET Standard 2.0` **Emby Server** plugin (tested on **Emby Se
   - **Automatic "Continue Watching" Suppression:** Automatically clears playback progress and sets `HideFromResume` on karaoke items for all users so half-sung karaoke tracks never clutter the Emby home screen.
   - **Anti-Collapse Naming:** Prefixes mirror `.strm`/`.nfo` files with a unique track ID so Emby's multi-version movie grouping never collapses multiple songs by the same artist into one item.
   - **CD+G Vendor Artwork Cards & Studio Metadata:** Detects the CD+G manufacturer (Sound Choice, Sunfly, Karaoke Version, Zoom, Chartbuster, Legends, Top Hits Monthly, Pop Hits Monthly, DK, Pioneer, Svensk/Norsk, etc.) from your folder structure and DiscID prefix, writes `<studio>` metadata, and links crisp color-coded 16:9 vendor thumbnail cards using zero-byte OS hardlinks (fully customizable with your own brand images).
-  - **Native `••• → Scan Library Files` Hook:** Clicking **Scan Library Files** on your Karaoke library in Emby automatically runs **Sync Karaoke Library** and refreshes only the Karaoke library.
+  - **Universal Language Detection & 1-Click Language Filtering:** Automatically identifies song languages (`English`, `Norwegian`, `Swedish`, `Danish`, `German`, `Spanish`, `French`, `Japanese`, `Korean`, etc.) from folder paths, DiscID prefixes (`NORSK*`, `NORSKMPG*`, `SVENSK*`, `DANSK*`), bracketed tags (`[NO]`, `[SV]`, `[ES]`), and Unicode script/diacritic cues—writing each track's language into both **`<genre>`** and **`<tag>`** so users can browse **Karaoke → Genres → Norwegian** (or filter **Videos → Filter → Genres / Tags**) in one click.
+- **Native `••• → Scan Library Files` Hook & True 100% Progress:** Clicking **Scan Library Files** on your Karaoke library automatically runs **Sync Karaoke Library**, and the scheduled task progress bar waits for Emby's `.nfo` metadata & vendor artwork refresh to complete before reaching 100%.
 
 ---
 
@@ -46,28 +47,42 @@ NORSKMPG-01 - Bjørn Eidsvåg - Skyfri Himmel.mpg
 - `"Last, First"` artist names (e.g., `Hollies, The`, `Martin, Ricky`) are automatically normalized to `The Hollies`, `Ricky Martin` while preserving band commas (`Earth, Wind & Fire`, `Crosby, Stills, Nash & Young`).
 - Underscore separators (`_-_` / `_`) and multi-hyphen song titles are parsed automatically.
 
-### Recommended Folder Structure (Optional, Enhances Vendor Detection)
-The plugin scans recursively to any depth. If you organize under `Main/<Vendor>/<DiscID>/` (or `Main2/<Vendor>/...`), the vendor name is recognized automatically alongside DiscID prefixes:
+### Recommended Standard Folder Structure (Language + Vendor Detection)
+The plugin scans recursively to any depth and works with legacy/mixed archives automatically. For clean, universal **Language** and **Vendor** detection across any Emby setup, use this standard hierarchy:
 
 ```text
-/media/CDG/
-├── Main/
+/media/Karaoke/
+├── English/
 │   ├── Sound Choice/
 │   │   └── SC8501/
 │   │       └── SC8501-01 - Queen - Bohemian Rhapsody.zip
 │   ├── Sunfly/
 │   │   └── SF250/
 │   │       └── SF250-04 - ABBA - Dancing Queen.zip
-│   └── KaraokeVersion/
-│       └── KV1001/
-│           └── KV1001-01 - Adele - Hello.zip
-├── Skandinavisk/
-│   └── Svensk/
-│       ├── SVENSK01/
-│       └── VIDEO/
-└── Video/
-    └── VID01-01 - Baby Huey - Hard Times.mkv
+│   └── Video/
+│       └── VID01-01 - Baby Huey - Hard Times.mkv
+├── Norwegian/
+│   ├── NORSK01/
+│   │   └── NORSK01-01 - Postgirobygget - Idyll.zip
+│   └── Video/
+│       └── NORSKMPG-01 - Bjørn Eidsvåg - Skyfri Himmel.mpg
+├── Swedish/
+│   ├── SVENSK01/
+│   │   └── SVENSK01-11 - Docenterna - Solglasögon.zip
+│   └── Video/
+│       └── SVENSKV1-02 - Gyllene Tider - Leva Livet.avi
+└── Spanish/
+    └── ...
 ```
+
+**How language detection works even on non-standard archives:**
+1. **Folder names:** Any folder matching a language name or ISO code (`Norwegian`, `Norsk`, `NORSK01`, `Swedish`, `Svensk`, `Danish`, `Dansk`, `German`, `Deutsch`, `Spanish`, `French`, etc.).
+2. **DiscID prefixes:** Prefixes such as `NORSK*`, `NORSKMPG*`, `SVENSK*`, `DANSK*`, `ESP*`, `OPM*`.
+3. **Explicit bracket tags:** Tags in filenames like `[NO]`, `[SV]`, `[DA]`, `[DE]`, `[ES]`, `(Norwegian)`.
+4. **Unicode script & diacritic cues:** Automatic detection of Cyrillic, Japanese, Korean, Chinese, Greek, and Nordic/European characters (`æ`, `ø`, `ä`, `ö`, `å`, `ñ`, `ß`, `ü`).
+5. **Fallback:** Uses the configurable **Default Archive Language** setting (`English` by default; customizable for non-English primary archives).
+
+> Legacy layouts like `Main/<Vendor>/<Disc>/` and `Skandinavisk/NORSK01/` are also supported automatically with no restructuring required.
 
 ---
 
@@ -141,7 +156,7 @@ When **Auto-Create 'Home Videos' Library** is enabled, the plugin configures the
 - Users keep their **single normal Emby login**.
 - Searching globally from the sidebar and clicking the **Movies**, **TV Shows**, **Music**, or **Audiobooks** tabs returns **zero karaoke clutter**.
 - Clicking the **Videos** search filter tab filters directly to karaoke tracks (assuming no other large Home Videos library is enabled).
-- Inside the **Karaoke** library: **Videos** lists all songs A–Z (`Artist - Title`), **Folders** browses by **Artist** (`ByArtist` layout), and **Tags** filters by format (`CDG`, `Karaoke Video`) and archive collection.
+- Inside the **Karaoke** library: **Videos** lists all songs A–Z (`Artist - Title`), **Folders** browses by **Artist** (`ByArtist` layout), **Genres** gives 1-click language browsing (**Norwegian**, **Swedish**, **Danish**, **English**, etc.), and **Tags** filters by format (`CDG`, `Karaoke Video`), language, and archive collection.
 
 ---
 
