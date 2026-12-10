@@ -29,7 +29,8 @@ namespace Emby.Karaoke.Core.Library
             IReadOnlyList<KaraokeTrack> tracks,
             MirrorSyncOptions options,
             Action<double> progressCallback = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            Action<string> logWarning = null)
         {
             if (options == null)
             {
@@ -141,44 +142,57 @@ namespace Emby.Karaoke.Core.Library
                 CancellationToken = cancellationToken
             };
 
+            int warningCount = 0;
+
             // Phase 2: ensure all target folders exist (and link folder artwork) BEFORE writing files in parallel
             Parallel.ForEach(distinctFolders, parallelOptions, folder =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Directory.CreateDirectory(folder);
-
-                if (options.GenerateVendorArtwork &&
-                    !string.IsNullOrEmpty(artistFolderAsset) &&
-                    !string.Equals(folder, mirrorRoot, StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    string folderImgPath = Path.Combine(folder, "folder" + Path.GetExtension(artistFolderAsset));
-                    KaraokeArtworkGenerator.EnsureLinkedArtwork(artistFolderAsset, folderImgPath);
+                    Directory.CreateDirectory(folder);
+
+                    if (options.GenerateVendorArtwork &&
+                        !string.IsNullOrEmpty(artistFolderAsset) &&
+                        !string.Equals(folder, mirrorRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string folderImgPath = Path.Combine(folder, "folder" + Path.GetExtension(artistFolderAsset));
+                        KaraokeArtworkGenerator.EnsureLinkedArtwork(artistFolderAsset, folderImgPath);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    if (Interlocked.Increment(ref warningCount) <= 25)
+                    {
+                        logWarning?.Invoke($"Could not prepare mirror folder '{folder}': {ex.Message}");
+                    }
                 }
             });
 
-            // Phase 3: write/verify .strm, .nfo, and hardlinked vendor artwork in parallel with byte-length fast path
+            // Phase 3: write/verify .strm, .nfo, and hardlinked vendor artwork in parallel with per-track fault isolation
             int written = 0;
             int unchanged = 0;
+            int failedTracks = 0;
             int processed = 0;
 
             Parallel.ForEach(workItems, parallelOptions, item =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                string strmContent = BuildStrmContent(item.Track, baseUrl, options.StreamTokenSecret);
-                if (WriteIfChanged(item.StrmPath, strmContent))
+                try
                 {
-                    Interlocked.Increment(ref written);
-                }
-                else
-                {
-                    Interlocked.Increment(ref unchanged);
-                }
+                    string parentDir = Path.GetDirectoryName(item.StrmPath);
+                    if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+                    {
+                        Directory.CreateDirectory(parentDir);
+                    }
 
-                if (options.WriteNfoFiles)
-                {
-                    string nfoContent = BuildNfoContent(item.Track, options.IncludeKaraokeLabelInTitle, options.IndexArtistsAsPeople, item.Vendor);
-                    if (WriteIfChanged(item.NfoPath, nfoContent))
+                    string strmContent = BuildStrmContent(item.Track, baseUrl, options.StreamTokenSecret);
+                    if (WriteIfChanged(item.StrmPath, strmContent))
                     {
                         Interlocked.Increment(ref written);
                     }
@@ -186,18 +200,43 @@ namespace Emby.Karaoke.Core.Library
                     {
                         Interlocked.Increment(ref unchanged);
                     }
-                }
 
-                if (options.GenerateVendorArtwork && vendorAssetMap.TryGetValue(item.Vendor.Key, out string assetPath))
-                {
-                    string trackImgPath = item.BasePath + Path.GetExtension(assetPath);
-                    if (KaraokeArtworkGenerator.EnsureLinkedArtwork(assetPath, trackImgPath))
+                    if (options.WriteNfoFiles)
                     {
-                        Interlocked.Increment(ref written);
+                        string nfoContent = BuildNfoContent(item.Track, options.IncludeKaraokeLabelInTitle, options.IndexArtistsAsPeople, item.Vendor);
+                        if (WriteIfChanged(item.NfoPath, nfoContent))
+                        {
+                            Interlocked.Increment(ref written);
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref unchanged);
+                        }
                     }
-                    else
+
+                    if (options.GenerateVendorArtwork && vendorAssetMap.TryGetValue(item.Vendor.Key, out string assetPath))
                     {
-                        Interlocked.Increment(ref unchanged);
+                        string trackImgPath = item.BasePath + Path.GetExtension(assetPath);
+                        if (KaraokeArtworkGenerator.EnsureLinkedArtwork(assetPath, trackImgPath))
+                        {
+                            Interlocked.Increment(ref written);
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref unchanged);
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    Interlocked.Increment(ref failedTracks);
+                    if (Interlocked.Increment(ref warningCount) <= 25)
+                    {
+                        logWarning?.Invoke($"Skipped track '{item.Track.SourcePath}' during mirror sync: {ex.Message}");
                     }
                 }
 
@@ -207,6 +246,11 @@ namespace Emby.Karaoke.Core.Library
                     progressCallback((double)done / total);
                 }
             });
+
+            if (failedTracks > 0)
+            {
+                logWarning?.Invoke($"Mirror sync completed with {failedTracks} skipped track(s); all remaining viable tracks were indexed.");
+            }
 
             int removed = PruneOrphans(mirrorRoot, expectedFiles, cancellationToken);
             return (written, unchanged, removed);

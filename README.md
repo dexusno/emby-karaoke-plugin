@@ -157,7 +157,13 @@ By default, the plugin generates sleek color-coded 16:9 PNG cards in `<EmbyPlugi
 
 - **Status Endpoint (Admin-only):** Visit `http://<emby-server>:8096/emby/Karaoke/Status` while signed in as an Emby Administrator to view indexed track counts, resolved FFmpeg path, CD+G decode mode (`ffmpeg-native` vs `builtin-csharp-decoder`), and transcode execution count.
 - **Remote playback fails over WAN:** Make sure **Public / Server Stream Base URL** is set to your external Emby HTTPS URL (e.g., `https://emby.yourdomain.com`) and re-run **Sync Karaoke Library** so `.strm` files use the public URL instead of the server's LAN IP.
-- **Logs:** Filter Emby's server log (`/var/lib/emby/logs/embyserver.txt`) for `[Karaoke]` to inspect scan timings (`Scan`, `Index`, `Mirror`) and progressive stream startup times.
+- **Logs & Error Recovery:** During sync, any unreadable/malformed file is isolated, skipped gracefully without aborting the rest of your library, and logged with a `[Karaoke]` warning in Emby's server log (`/var/lib/emby/logs/embyserver.txt`) showing the exact file path and reason so you can fix it and re-scan.
+- **Standalone Archive Health Verification (Outside Emby):** Because Emby scans skip deep `.zip` decompression and `ffprobe` checks for maximum speed, run the included standalone verifier anytime to audit all `.zip` archives, loose `.cdg` pairs, and video files in parallel:
+  ```bash
+  python3 scripts/verify_karaoke_archive.py /media/CDG --workers 16 --report /tmp/karaoke_audit.csv
+  # Add --deep-crc for full decompression CRC verification of every zip archive:
+  python3 scripts/verify_karaoke_archive.py /media/CDG --workers 16 --deep-crc --report /tmp/karaoke_audit.csv
+  ```
 
 ---
 

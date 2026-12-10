@@ -276,6 +276,59 @@ namespace Emby.Karaoke.Tests
             Assert.Equal(Path.GetDirectoryName(strms[0]), Path.GetDirectoryName(strms[1]));
         }
 
+        [Fact]
+        public void Sync_IsolatesIndividualBadTrackAndContinuesIndexingViableTracks()
+        {
+            // Place a regular file where an artist directory would be created so that ONE artist fails,
+            // while a second valid artist must still be indexed completely without aborting the sync.
+            string blockerFile = Path.Combine(_mirrorRoot, "Blocked Artist");
+            File.WriteAllText(blockerFile, "not a directory");
+
+            var tracks = new List<KaraokeTrack>
+            {
+                new KaraokeTrack
+                {
+                    TrackId = "101010101010101010101010",
+                    DiscId = "SC01-01",
+                    Artist = "Blocked Artist",
+                    Title = "Will Fail Gracefully",
+                    SourcePath = "/media/CDG/SC01-01 - Blocked Artist - Will Fail Gracefully.zip",
+                    RelativePath = "SC01-01 - Blocked Artist - Will Fail Gracefully.zip",
+                    MediaKind = KaraokeMediaKind.ZipCdgMp3
+                },
+                new KaraokeTrack
+                {
+                    TrackId = "202020202020202020202020",
+                    DiscId = "SC01-02",
+                    Artist = "Viable Artist",
+                    Title = "Still Succeeds",
+                    SourcePath = "/media/CDG/SC01-02 - Viable Artist - Still Succeeds.zip",
+                    RelativePath = "SC01-02 - Viable Artist - Still Succeeds.zip",
+                    MediaKind = KaraokeMediaKind.ZipCdgMp3
+                }
+            };
+
+            var warnings = new List<string>();
+            var sync = new KaraokeMirrorSync();
+            var res = sync.Sync(
+                tracks,
+                new MirrorSyncOptions
+                {
+                    MirrorRootPath = _mirrorRoot,
+                    StreamBaseUrl = "http://10.10.10.170:8096",
+                    StreamTokenSecret = "sec",
+                    LayoutMode = MirrorLayoutMode.ByArtist,
+                    WriteNfoFiles = true
+                },
+                logWarning: w => { lock (warnings) warnings.Add(w); });
+
+            Assert.Equal(2, res.Written); // viable track's .strm + .nfo
+            Assert.NotEmpty(warnings);
+            var strms = Directory.GetFiles(_mirrorRoot, "*.strm", SearchOption.AllDirectories);
+            Assert.Single(strms);
+            Assert.Contains("Viable Artist", strms[0]);
+        }
+
         public void Dispose()
         {
             try { if (Directory.Exists(_mirrorRoot)) Directory.Delete(_mirrorRoot, true); } catch { }

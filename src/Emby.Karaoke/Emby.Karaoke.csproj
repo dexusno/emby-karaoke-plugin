@@ -5,8 +5,8 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>Emby.Karaoke</AssemblyName>
     <RootNamespace>Emby.Karaoke</RootNamespace>
-    <AssemblyVersion>1.2.3.1</AssemblyVersion>
-    <FileVersion>1.2.3.1</FileVersion>
+    <AssemblyVersion>1.2.4.0</AssemblyVersion>
+    <FileVersion>1.2.4.0</FileVersion>
     <Product>Emby Karaoke</Product>
     <Description>Play zipped CDG+MP3 and video karaoke archives natively across all Emby clients using a dedicated Home Videos library.</Description>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

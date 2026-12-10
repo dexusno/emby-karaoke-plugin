@@ -114,7 +114,8 @@ namespace Emby.Karaoke.Tasks
                 options.ArchivePath,
                 scanOptions,
                 p => progress?.Report(2 + (p * 43.0)),
-                cancellationToken);
+                cancellationToken,
+                msg => _logger.Warn("[Karaoke] {0}", msg));
 
             double scanSec = phaseSw.Elapsed.TotalSeconds;
             cancellationToken.ThrowIfCancellationRequested();
@@ -143,7 +144,8 @@ namespace Emby.Karaoke.Tasks
                 tracks,
                 syncOptions,
                 p => progress?.Report(50 + (p * 35.0)),
-                cancellationToken);
+                cancellationToken,
+                msg => _logger.Warn("[Karaoke] {0}", msg));
 
             double mirrorSec = phaseSw.Elapsed.TotalSeconds;
             totalSw.Stop();

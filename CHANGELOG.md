@@ -2,6 +2,11 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.4] - 2026-12-10
+### Added
+- **Per-File & Per-Folder Fault-Tolerant Sync (`KaraokeArchiveScanner`, `KaraokeMirrorSync`)**: Isolated exceptions on individual malformed, unreadable, or locked files/folders with capped `[Karaoke]` warning logs so a single bad file in any user's archive never aborts indexing of the remaining viable tracks.
+- **Standalone Archive Integrity Verifier (`scripts/verify_karaoke_archive.py`)**: Fast multi-threaded CLI tool that audits `.zip` archives (header, `.cdg` + audio presence, optional `--deep-crc`), loose `.cdg` pairs, native video files via `ffprobe`, zero-byte files, and naming anomalies outside Emby and outputs a full CSV report.
+
 ## [1.2.3.1] - 2026-12-10
 ### Fixed
 - **Fixed Linux Case-Sensitive Mixed-Case Artist Folder Crash**: Canonicalized mirror folder casing (`ABBA` and `Abba` now merge cleanly into a single artist folder instead of `distinctFolders` skipping the second casing and throwing `DirectoryNotFoundException` on case-sensitive Linux ext4 filesystems).

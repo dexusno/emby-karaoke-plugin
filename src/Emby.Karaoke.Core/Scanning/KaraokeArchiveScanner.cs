@@ -50,7 +50,8 @@ namespace Emby.Karaoke.Core.Scanning
             string rootPath,
             KaraokeScanOptions options = null,
             Action<double> progressCallback = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            Action<string> logWarning = null)
         {
             if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
             {
@@ -77,6 +78,8 @@ namespace Emby.Karaoke.Core.Scanning
                 CancellationToken = cancellationToken
             };
 
+            int warningCount = 0;
+
             Parallel.ForEach(directories, parallelOptions, dir =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -86,8 +89,17 @@ namespace Emby.Karaoke.Core.Scanning
                 {
                     files = dir.GetFiles();
                 }
-                catch
+                catch (OperationCanceledException)
                 {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    if (Interlocked.Increment(ref warningCount) <= 25)
+                    {
+                        logWarning?.Invoke($"Skipped unreadable directory '{dir.FullName}': {ex.Message}");
+                    }
+
                     Interlocked.Increment(ref processedDirs);
                     return;
                 }
@@ -118,88 +130,92 @@ namespace Emby.Karaoke.Core.Scanning
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        string ext = info.Extension;
-                        if (string.IsNullOrEmpty(ext))
-                        {
-                            continue;
-                        }
-
-                        KaraokeMediaKind? mediaKind = null;
-                        string companionAudio = string.Empty;
-
-                        if (options.IncludeZipCdg && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (options.ValidateZipArchivesOnScan && !ContainsCdgAndAudio(info.FullName))
-                            {
-                                Interlocked.Increment(ref skippedInvalid);
-                                continue;
-                            }
-
-                            mediaKind = KaraokeMediaKind.ZipCdgMp3;
-                        }
-                        else if (options.IncludeLooseCdg && ext.Equals(".cdg", StringComparison.OrdinalIgnoreCase))
-                        {
-                            string stem = Path.GetFileNameWithoutExtension(info.Name);
-                            if (localAudioByStem == null || !localAudioByStem.TryGetValue(stem, out companionAudio))
-                            {
-                                Interlocked.Increment(ref skippedInvalid);
-                                continue;
-                            }
-
-                            mediaKind = KaraokeMediaKind.LooseCdgMp3;
-                        }
-                        else if (options.IncludeVideos && SupportedVideoExtensions.Contains(ext))
-                        {
-                            mediaKind = KaraokeMediaKind.Video;
-                        }
-
-                        if (!mediaKind.HasValue)
-                        {
-                            continue;
-                        }
-
-                        long length;
-                        long lastWriteTicks;
                         try
                         {
-                            length = info.Length;
+                            string ext = info.Extension;
+                            if (string.IsNullOrEmpty(ext))
+                            {
+                                continue;
+                            }
+
+                            KaraokeMediaKind? mediaKind = null;
+                            string companionAudio = string.Empty;
+
+                            if (options.IncludeZipCdg && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (options.ValidateZipArchivesOnScan && !ContainsCdgAndAudio(info.FullName))
+                                {
+                                    Interlocked.Increment(ref skippedInvalid);
+                                    continue;
+                                }
+
+                                mediaKind = KaraokeMediaKind.ZipCdgMp3;
+                            }
+                            else if (options.IncludeLooseCdg && ext.Equals(".cdg", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string stem = Path.GetFileNameWithoutExtension(info.Name);
+                                if (localAudioByStem == null || !localAudioByStem.TryGetValue(stem, out companionAudio))
+                                {
+                                    Interlocked.Increment(ref skippedInvalid);
+                                    continue;
+                                }
+
+                                mediaKind = KaraokeMediaKind.LooseCdgMp3;
+                            }
+                            else if (options.IncludeVideos && SupportedVideoExtensions.Contains(ext))
+                            {
+                                mediaKind = KaraokeMediaKind.Video;
+                            }
+
+                            if (!mediaKind.HasValue)
+                            {
+                                continue;
+                            }
+
+                            long length = info.Length;
                             if (length == 0)
                             {
                                 Interlocked.Increment(ref skippedInvalid);
                                 continue;
                             }
 
-                            lastWriteTicks = info.LastWriteTimeUtc.Ticks;
+                            long lastWriteTicks = info.LastWriteTimeUtc.Ticks;
+                            string filePath = info.FullName;
+                            string relativePath = GetRelativePath(normalizedRoot, filePath);
+                            string category = GetTopLevelCategory(relativePath);
+                            ParsedKaraokeName parsed = KaraokeFilenameParser.Parse(filePath, options.NormalizeLastNameFirst);
+
+                            var track = new KaraokeTrack
+                            {
+                                TrackId = ComputeTrackId(relativePath),
+                                DiscId = parsed.DiscId,
+                                Artist = parsed.Artist,
+                                RawArtist = parsed.RawArtist,
+                                Title = parsed.Title,
+                                SourcePath = filePath,
+                                CompanionAudioPath = companionAudio,
+                                RelativePath = relativePath,
+                                Category = category,
+                                MediaKind = mediaKind.Value,
+                                FileSizeBytes = length,
+                                LastWriteUtcTicks = lastWriteTicks
+                            };
+
+                            track.Vendor = KaraokeVendorResolver.Resolve(track).DisplayName;
+                            tracksBag.Add(track);
                         }
-                        catch
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
                         {
                             Interlocked.Increment(ref skippedInvalid);
-                            continue;
+                            if (Interlocked.Increment(ref warningCount) <= 25)
+                            {
+                                logWarning?.Invoke($"Skipped problematic file '{info.FullName}': {ex.Message}");
+                            }
                         }
-
-                        string filePath = info.FullName;
-                        string relativePath = GetRelativePath(normalizedRoot, filePath);
-                        string category = GetTopLevelCategory(relativePath);
-                        ParsedKaraokeName parsed = KaraokeFilenameParser.Parse(filePath, options.NormalizeLastNameFirst);
-
-                        var track = new KaraokeTrack
-                        {
-                            TrackId = ComputeTrackId(relativePath),
-                            DiscId = parsed.DiscId,
-                            Artist = parsed.Artist,
-                            RawArtist = parsed.RawArtist,
-                            Title = parsed.Title,
-                            SourcePath = filePath,
-                            CompanionAudioPath = companionAudio,
-                            RelativePath = relativePath,
-                            Category = category,
-                            MediaKind = mediaKind.Value,
-                            FileSizeBytes = length,
-                            LastWriteUtcTicks = lastWriteTicks
-                        };
-
-                        track.Vendor = KaraokeVendorResolver.Resolve(track).DisplayName;
-                        tracksBag.Add(track);
                     }
                 }
 
