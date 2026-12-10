@@ -2,6 +2,10 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.3.1] - 2026-12-10
+### Fixed
+- **Fixed Linux Case-Sensitive Mixed-Case Artist Folder Crash**: Canonicalized mirror folder casing (`ABBA` and `Abba` now merge cleanly into a single artist folder instead of `distinctFolders` skipping the second casing and throwing `DirectoryNotFoundException` on case-sensitive Linux ext4 filesystems).
+
 ## [1.2.3] - 2026-12-10
 ### Added
 - **CD+G Vendor Detection & Zero-Overhead Vendor Artwork Cards** (`KaraokeVendorResolver`, `KaraokeArtworkGenerator`):

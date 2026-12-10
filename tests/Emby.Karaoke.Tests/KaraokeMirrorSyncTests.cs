@@ -231,6 +231,51 @@ namespace Emby.Karaoke.Tests
             Assert.Contains("Gyllene Tider - Flickorna På TV2", titles);
         }
 
+        [Fact]
+        public void Sync_CanonicalizesMixedCaseArtistFoldersForCaseSensitiveLinuxFilesystems()
+        {
+            var tracks = new List<KaraokeTrack>
+            {
+                new KaraokeTrack
+                {
+                    TrackId = "aaaa1111bbbb2222cccc3333",
+                    DiscId = "SC100-01",
+                    Artist = "ABBA",
+                    Title = "Dancing Queen",
+                    SourcePath = "/media/CDG/Main/Sound Choice/SC100-01 - ABBA - Dancing Queen.zip",
+                    RelativePath = "Main/Sound Choice/SC100-01 - ABBA - Dancing Queen.zip",
+                    MediaKind = KaraokeMediaKind.ZipCdgMp3
+                },
+                new KaraokeTrack
+                {
+                    TrackId = "dddd4444eeee5555ffff6666",
+                    DiscId = "KV-28415",
+                    Artist = "Abba",
+                    Title = "When I Kissed The Teacher",
+                    SourcePath = "/media/CDG/Main/KaraokeVersion/KV-28415 - Abba - When I Kissed The Teacher.zip",
+                    RelativePath = "Main/KaraokeVersion/KV-28415 - Abba - When I Kissed The Teacher.zip",
+                    MediaKind = KaraokeMediaKind.ZipCdgMp3
+                }
+            };
+
+            var sync = new KaraokeMirrorSync();
+            var res = sync.Sync(tracks, new MirrorSyncOptions
+            {
+                MirrorRootPath = _mirrorRoot,
+                StreamBaseUrl = "http://10.10.10.170:8096",
+                StreamTokenSecret = "sec",
+                LayoutMode = MirrorLayoutMode.ByArtist,
+                WriteNfoFiles = true,
+                GenerateVendorArtwork = true
+            });
+
+            Assert.Equal(6, res.Written);
+            var strms = Directory.GetFiles(_mirrorRoot, "*.strm", SearchOption.AllDirectories);
+            Assert.Equal(2, strms.Length);
+            // Both tracks must land in the exact same canonical artist directory casing
+            Assert.Equal(Path.GetDirectoryName(strms[0]), Path.GetDirectoryName(strms[1]));
+        }
+
         public void Dispose()
         {
             try { if (Directory.Exists(_mirrorRoot)) Directory.Delete(_mirrorRoot, true); } catch { }

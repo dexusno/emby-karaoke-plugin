@@ -46,9 +46,16 @@ namespace Emby.Karaoke.Core.Library
 
             string baseUrl = (options.StreamBaseUrl ?? string.Empty).Trim().TrimEnd('/');
 
-            var expectedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var usedBasePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var distinctFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Use case-sensitive path tracking on Linux/macOS (ext4/APFS) and canonicalize folder casing
+            // so mixed-case artists like "ABBA" and "Abba" merge into a single artist folder instead of
+            // causing DirectoryNotFoundException on case-sensitive Linux filesystems.
+            bool isCaseSensitiveFs = Path.DirectorySeparatorChar == '/';
+            StringComparer fsComparer = isCaseSensitiveFs ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+            var canonicalFolders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var expectedFiles = new HashSet<string>(fsComparer);
+            var usedBasePaths = new HashSet<string>(fsComparer);
+            var distinctFolders = new HashSet<string>(fsComparer);
             var workItems = new List<(KaraokeTrack Track, KaraokeVendorInfo Vendor, string BasePath, string StrmPath, string NfoPath)>(tracks.Count);
 
             string artworkDir = string.Empty;
@@ -73,7 +80,13 @@ namespace Emby.Karaoke.Core.Library
                 KaraokeTrack track = tracks[i];
                 KaraokeVendorInfo vendor = KaraokeVendorResolver.Resolve(track);
 
-                string folderPath = BuildTargetFolder(mirrorRoot, track, options.LayoutMode);
+                string rawFolderPath = BuildTargetFolder(mirrorRoot, track, options.LayoutMode);
+                if (!canonicalFolders.TryGetValue(rawFolderPath, out string folderPath))
+                {
+                    folderPath = rawFolderPath;
+                    canonicalFolders[rawFolderPath] = folderPath;
+                }
+
                 distinctFolders.Add(folderPath);
 
                 string fileStem = BuildSafeFileStem(track);
