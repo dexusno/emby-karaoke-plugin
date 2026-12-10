@@ -139,6 +139,7 @@ namespace Emby.Karaoke.Tasks
                 WriteNfoFiles = true,
                 GenerateVendorArtwork = options.GenerateVendorArtwork,
                 ArtworkDirectory = Path.Combine(runtime.GetPluginDataDirectory(), "Artwork"),
+                CustomVendorsFilePath = Path.Combine(runtime.GetPluginDataDirectory(), "vendors.json"),
                 DefaultLanguage = options.DefaultLanguage
             };
 

@@ -28,6 +28,17 @@ namespace Emby.Karaoke.Tests
         [InlineData("Skandinavisk/Svensk/SVENSK01/SVENSK01-11 - Docenterna - Solglasögon.zip", "SVENSK01-11", KaraokeMediaKind.ZipCdgMp3, "Svensk Karaoke", "svensk-karaoke")]
         [InlineData("Skandinavisk/Svensk/VIDEO/SVENSKV1-02 - Gyllene Tider - Leva Livet.avi", "SVENSKV1-02", KaraokeMediaKind.Video, "Svensk Karaoke", "svensk-karaoke-video")]
         [InlineData("Main/Druid Performance Tracks/DR01/DR01-01 - Artist - Song.zip", "DR01-01", KaraokeMediaKind.ZipCdgMp3, "Druid Tracks", "druid")]
+        [InlineData("Download/SBI102-01 - Adele - Rolling In The Deep.zip", "SBI102-01", KaraokeMediaKind.ZipCdgMp3, "SBI Karaoke", "sbi-karaoke")]
+        [InlineData("Download/STTW042-03 - Coldplay - Yellow.zip", "STTW042-03", KaraokeMediaKind.ZipCdgMp3, "Sing To The World", "sing-to-the-world")]
+        [InlineData("Download/ME105-02 - Oasis - Champagne Supernova.zip", "ME105-02", KaraokeMediaKind.ZipCdgMp3, "Mr Entertainer", "mr-entertainer")]
+        [InlineData("Download/CBE101-04 - Garth Brooks - Friends In Low Places.zip", "CBE101-04", KaraokeMediaKind.ZipCdgMp3, "Chartbuster Essential", "chartbuster-essential")]
+        [InlineData("Download/SGB012-08 - Stevie Wonder - Superstition.zip", "SGB012-08", KaraokeMediaKind.ZipCdgMp3, "Sweet Georgia Brown", "sweet-georgia-brown")]
+        [InlineData("Download/PCDG010-05 - Frank Sinatra - My Way.zip", "PCDG010-05", KaraokeMediaKind.ZipCdgMp3, "Pioneer", "pioneer")]
+        [InlineData("Download/SYB1020-01 - Britney Spears - Toxic.zip", "SYB1020-01", KaraokeMediaKind.ZipCdgMp3, "Party Tyme", "party-tyme")]
+        [InlineData("Download/OPM012-03 - Eraserheads - Ang Huling El Bimbo.zip", "OPM012-03", KaraokeMediaKind.ZipCdgMp3, "OPM Karaoke", "opm-karaoke")]
+        [InlineData("Acme Karaoke Studio/AC01/AC01-01 - Artist - Song.zip", "AC01-01", KaraokeMediaKind.ZipCdgMp3, "Acme Karaoke Studio", "acme-karaoke-studio")]
+        [InlineData("English/Nordic Hits Custom/NH01-01 - Artist - Song.zip", "NH01-01", KaraokeMediaKind.ZipCdgMp3, "Nordic Hits Custom", "nordic-hits-custom")]
+        [InlineData("Downloads/SONG01-01 - Artist - Song.zip", "SONG01-01", KaraokeMediaKind.ZipCdgMp3, "CD+G Karaoke", "cdg-karaoke")]
         [InlineData("Video/VID01-01 - Baby Huey - Hard Times.mkv", "VID01-01", KaraokeMediaKind.Video, "Karaoke Video", "karaoke-video")]
         public void Resolve_DetectsVendorFromFolderHierarchyAndDiscPrefix(
             string relPath,
@@ -130,6 +141,41 @@ namespace Emby.Karaoke.Tests
             var second = sync.Sync(tracks, opts);
             Assert.Equal(0, second.Written);
             Assert.Equal(6, second.Unchanged);
+        }
+
+        [Fact]
+        public void Resolve_AppliesOptionalCustomVendorsJsonOverrides()
+        {
+            string vendorsJson = Path.Combine(_tempDir, "vendors.json");
+            File.WriteAllText(vendorsJson, @"{
+                ""MYB"": { ""DisplayName"": ""My Boutique Brand"", ""PrimaryRgb"": ""#112233"", ""AccentRgb"": ""#FFAA00"" },
+                ""LOC"": ""Local Karaoke Co""
+            }");
+
+            var customMap = KaraokeVendorResolver.LoadCustomVendorMap(vendorsJson);
+            Assert.Equal(2, customMap.Count);
+
+            var t1 = new KaraokeTrack
+            {
+                DiscId = "MYB001-05",
+                RelativePath = "Downloads/MYB001-05 - Artist - Song.zip",
+                MediaKind = KaraokeMediaKind.ZipCdgMp3
+            };
+            var v1 = KaraokeVendorResolver.Resolve(t1, customMap);
+            Assert.Equal("My Boutique Brand", v1.DisplayName);
+            Assert.Equal("my-boutique-brand", v1.Key);
+            Assert.Equal(0x112233u, v1.PrimaryRgb);
+            Assert.Equal(0xFFAA00u, v1.AccentRgb);
+
+            var t2 = new KaraokeTrack
+            {
+                DiscId = "LOC99-01",
+                RelativePath = "Downloads/LOC99-01 - Artist - Song.zip",
+                MediaKind = KaraokeMediaKind.ZipCdgMp3
+            };
+            var v2 = KaraokeVendorResolver.Resolve(t2, customMap);
+            Assert.Equal("Local Karaoke Co", v2.DisplayName);
+            Assert.Equal("local-karaoke-co", v2.Key);
         }
 
         public void Dispose()

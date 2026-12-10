@@ -97,6 +97,24 @@ namespace Emby.Karaoke.Core.Library
                 artistFolderAsset = KaraokeArtworkGenerator.EnsureArtistFolderCardFile(artworkDir);
             }
 
+            string customVendorsPath = options.CustomVendorsFilePath;
+            if ((string.IsNullOrWhiteSpace(customVendorsPath) || !File.Exists(customVendorsPath)) && !string.IsNullOrWhiteSpace(artworkDir))
+            {
+                string inArtwork = Path.Combine(artworkDir, "vendors.json");
+                string inParent = Path.Combine(Path.GetDirectoryName(artworkDir) ?? artworkDir, "vendors.json");
+                if (File.Exists(inArtwork))
+                {
+                    customVendorsPath = inArtwork;
+                }
+                else if (File.Exists(inParent))
+                {
+                    customVendorsPath = inParent;
+                }
+            }
+
+            IReadOnlyDictionary<string, KaraokeVendorInfo> customVendors =
+                KaraokeVendorResolver.LoadCustomVendorMap(customVendorsPath);
+
             int total = tracks.Count;
 
             // Phase 1: deterministically compute all target paths, distinct directories, metadata, and unique vendor artwork assets
@@ -104,7 +122,7 @@ namespace Emby.Karaoke.Core.Library
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 KaraokeTrack track = tracks[i];
-                KaraokeVendorInfo vendor = KaraokeVendorResolver.Resolve(track);
+                KaraokeVendorInfo vendor = KaraokeVendorResolver.Resolve(track, customVendors);
 
                 string rawFolderPath = BuildTargetFolder(mirrorRoot, track, options.LayoutMode);
                 if (!canonicalFolders.TryGetValue(rawFolderPath, out string folderPath))

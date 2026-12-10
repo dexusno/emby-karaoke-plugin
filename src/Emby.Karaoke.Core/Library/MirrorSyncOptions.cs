@@ -11,6 +11,7 @@ namespace Emby.Karaoke.Core.Library
         public bool WriteNfoFiles { get; set; } = true;
         public bool GenerateVendorArtwork { get; set; } = false;
         public string ArtworkDirectory { get; set; } = string.Empty;
+        public string CustomVendorsFilePath { get; set; } = string.Empty;
         public string DefaultLanguage { get; set; } = "English";
     }
 }
