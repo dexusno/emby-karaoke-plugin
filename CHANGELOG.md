@@ -2,6 +2,13 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.7] - 2026-12-10
+### Fixed
+- **Fixed Locked Existing Items Blocking New Language Tags & Genres (`IsLocked = 1`)**: Previously, generated `.nfo` files wrote `<lockdata>true</lockdata>`, causing Emby to lock all previously indexed karaoke tracks (`IsLocked = 1`) and ignore subsequent `.nfo` updates (such as the new `Norwegian`, `Swedish`, `Danish`, and `English` language genres and tags introduced in v1.2.6).
+  - Changed generated `.nfo` files to `<lockdata>false</lockdata>` (safe because remote metadata fetchers and savers are disabled on the Karaoke library).
+  - Added **Direct Batched Emby DB Metadata Reconciliation** to `Sync Karaoke Library`: automatically unlocks all previously locked karaoke tracks and synchronizes `Genres`, `Tags`, `Studios`, `Name`, `SortName`, `Overview`, and `Tagline` in batches of 500 directly via `ILibraryManager.UpdateItems(...)` so language genres, language tags, vendor studios, and setting changes appear immediately across all clients with zero library wipes.
+- **Fixed Concurrent Manual Scan Race Condition Missing Newly Added `.strm` Files**: When **••• → Scan Library Files** triggered `Sync Karaoke Library`, Emby's pre-mirror scan ran concurrently with mirror generation and could miss `.strm` files written seconds later. `Sync Karaoke Library` now waits for any active refresh queue to settle before running post-mirror discovery, verifies DB track count against disk, and runs a targeted folder refresh for any still-unindexed tracks before reporting 100%.
+
 ## [1.2.6] - 2026-12-10
 ### Added
 - **Universal Automatic Language Detection (`KaraokeLanguageResolver`)**: Detects 20+ languages (`English`, `Norwegian`, `Swedish`, `Danish`, `Finnish`, `German`, `Spanish`, `French`, `Italian`, `Dutch`, `Portuguese`, `Polish`, `Russian`, `Japanese`, `Korean`, `Chinese`, `Tagalog`, etc.) from standard `<Language>/<Vendor>/<Disc>` folders, legacy paths (`Skandinavisk/NORSK01`, `Skandinavisk/Svensk`), DiscID prefixes (`NORSKMPG*`, `SVENSK*`, `DANSK*`), explicit bracket tags (`[NO]`, `[SV]`, `[ES]`), and Unicode/diacritic cues, with a configurable **Default Archive Language** setting (`English` by default).

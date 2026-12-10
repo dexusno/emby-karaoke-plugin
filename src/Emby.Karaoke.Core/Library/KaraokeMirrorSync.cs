@@ -13,6 +13,19 @@ using Emby.Karaoke.Core.Security;
 
 namespace Emby.Karaoke.Core.Library
 {
+    public sealed class KaraokeTrackMetadata
+    {
+        public string StrmPath { get; set; } = string.Empty;
+        public string Title { get; set; } = string.Empty;
+        public string SortTitle { get; set; } = string.Empty;
+        public string Studio { get; set; } = string.Empty;
+        public string Overview { get; set; } = string.Empty;
+        public string Tagline { get; set; } = string.Empty;
+        public string Language { get; set; } = string.Empty;
+        public string[] Genres { get; set; } = Array.Empty<string>();
+        public string[] Tags { get; set; } = Array.Empty<string>();
+    }
+
     public sealed class KaraokeMirrorSync
     {
         private static readonly HashSet<char> InvalidFileNameChars = new HashSet<char>(
@@ -26,6 +39,17 @@ namespace Emby.Karaoke.Core.Library
         };
 
         public (int Written, int Unchanged, int Removed) Sync(
+            IReadOnlyList<KaraokeTrack> tracks,
+            MirrorSyncOptions options,
+            Action<double> progressCallback = null,
+            CancellationToken cancellationToken = default,
+            Action<string> logWarning = null)
+        {
+            var result = SyncWithMetadata(tracks, options, progressCallback, cancellationToken, logWarning);
+            return (result.Written, result.Unchanged, result.Removed);
+        }
+
+        public (int Written, int Unchanged, int Removed, IReadOnlyDictionary<string, KaraokeTrackMetadata> TrackMetadataByStrmPath) SyncWithMetadata(
             IReadOnlyList<KaraokeTrack> tracks,
             MirrorSyncOptions options,
             Action<double> progressCallback = null,
@@ -57,7 +81,8 @@ namespace Emby.Karaoke.Core.Library
             var expectedFiles = new HashSet<string>(fsComparer);
             var usedBasePaths = new HashSet<string>(fsComparer);
             var distinctFolders = new HashSet<string>(fsComparer);
-            var workItems = new List<(KaraokeTrack Track, KaraokeVendorInfo Vendor, string BasePath, string StrmPath, string NfoPath)>(tracks.Count);
+            var trackMetadataByStrmPath = new Dictionary<string, KaraokeTrackMetadata>(fsComparer);
+            var workItems = new List<(KaraokeTrack Track, KaraokeVendorInfo Vendor, KaraokeTrackMetadata Metadata, string BasePath, string StrmPath, string NfoPath)>(tracks.Count);
 
             string artworkDir = string.Empty;
             string artistFolderAsset = string.Empty;
@@ -74,7 +99,7 @@ namespace Emby.Karaoke.Core.Library
 
             int total = tracks.Count;
 
-            // Phase 1: deterministically compute all target paths, distinct directories, and unique vendor artwork assets
+            // Phase 1: deterministically compute all target paths, distinct directories, metadata, and unique vendor artwork assets
             for (int i = 0; i < total; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -121,7 +146,15 @@ namespace Emby.Karaoke.Core.Library
                     expectedFiles.Add(basePath + imgExt);
                 }
 
-                workItems.Add((track, vendor, basePath, strmPath, nfoPath));
+                KaraokeTrackMetadata metadata = BuildTrackMetadata(
+                    track,
+                    options.IncludeKaraokeLabelInTitle,
+                    vendor,
+                    options.DefaultLanguage,
+                    strmPath);
+
+                trackMetadataByStrmPath[strmPath] = metadata;
+                workItems.Add((track, vendor, metadata, basePath, strmPath, nfoPath));
             }
 
             if (options.GenerateVendorArtwork && !string.IsNullOrEmpty(artistFolderAsset))
@@ -203,7 +236,7 @@ namespace Emby.Karaoke.Core.Library
 
                     if (options.WriteNfoFiles)
                     {
-                        string nfoContent = BuildNfoContent(item.Track, options.IncludeKaraokeLabelInTitle, options.IndexArtistsAsPeople, item.Vendor, options.DefaultLanguage);
+                        string nfoContent = BuildNfoContent(item.Track, item.Metadata, options.IndexArtistsAsPeople);
                         if (WriteIfChanged(item.NfoPath, nfoContent))
                         {
                             Interlocked.Increment(ref written);
@@ -253,7 +286,7 @@ namespace Emby.Karaoke.Core.Library
             }
 
             int removed = PruneOrphans(mirrorRoot, expectedFiles, cancellationToken);
-            return (written, unchanged, removed);
+            return (written, unchanged, removed, trackMetadataByStrmPath);
         }
 
         public static string BuildStrmContent(KaraokeTrack track, string streamBaseUrl, string streamTokenSecret)
@@ -275,7 +308,12 @@ namespace Emby.Karaoke.Core.Library
             return $"{normalizedBase}/emby/Karaoke/Stream/{track.TrackId}.mp4{query}";
         }
 
-        public static string BuildNfoContent(KaraokeTrack track, bool includeKaraokeLabelInTitle, bool indexArtistsAsPeople = false, KaraokeVendorInfo vendor = null, string defaultLanguage = "English")
+        public static KaraokeTrackMetadata BuildTrackMetadata(
+            KaraokeTrack track,
+            bool includeKaraokeLabelInTitle,
+            KaraokeVendorInfo vendor = null,
+            string defaultLanguage = "English",
+            string strmPath = "")
         {
             vendor ??= KaraokeVendorResolver.Resolve(track);
             string language = !string.IsNullOrWhiteSpace(track.Language)
@@ -318,21 +356,54 @@ namespace Emby.Karaoke.Core.Library
                 ? vendor.DisplayName
                 : $"{vendor.DisplayName} — {track.DiscId}";
 
-            var root = new XElement("movie",
-                new XElement("title", displayTitle),
-                new XElement("sorttitle", displayTitle),
-                new XElement("artist", track.Artist),
-                new XElement("studio", vendor.DisplayName),
-                new XElement("plot", string.Join(" | ", plotParts)),
-                new XElement("tagline", tagline),
-                new XElement("genre", "Karaoke"),
-                new XElement("tag", "Karaoke"),
-                new XElement("tag", formatTag));
+            var genres = new List<string>();
+            AddUnique(genres, "Karaoke");
+            AddUnique(genres, language);
 
-            if (!string.IsNullOrWhiteSpace(language))
+            var tags = new List<string>();
+            AddUnique(tags, "Karaoke");
+            AddUnique(tags, formatTag);
+            AddUnique(tags, language);
+            AddUnique(tags, track.Category);
+
+            return new KaraokeTrackMetadata
             {
-                root.Add(new XElement("genre", language));
-                root.Add(new XElement("tag", language));
+                StrmPath = strmPath ?? string.Empty,
+                Title = displayTitle,
+                SortTitle = displayTitle,
+                Studio = vendor.DisplayName,
+                Overview = string.Join(" | ", plotParts),
+                Tagline = tagline,
+                Language = language ?? string.Empty,
+                Genres = genres.ToArray(),
+                Tags = tags.ToArray()
+            };
+        }
+
+        public static string BuildNfoContent(KaraokeTrack track, bool includeKaraokeLabelInTitle, bool indexArtistsAsPeople = false, KaraokeVendorInfo vendor = null, string defaultLanguage = "English")
+        {
+            KaraokeTrackMetadata metadata = BuildTrackMetadata(track, includeKaraokeLabelInTitle, vendor, defaultLanguage);
+            return BuildNfoContent(track, metadata, indexArtistsAsPeople);
+        }
+
+        public static string BuildNfoContent(KaraokeTrack track, KaraokeTrackMetadata metadata, bool indexArtistsAsPeople = false)
+        {
+            var root = new XElement("movie",
+                new XElement("title", metadata.Title),
+                new XElement("sorttitle", metadata.SortTitle),
+                new XElement("artist", track.Artist),
+                new XElement("studio", metadata.Studio),
+                new XElement("plot", metadata.Overview),
+                new XElement("tagline", metadata.Tagline));
+
+            foreach (string genre in metadata.Genres)
+            {
+                root.Add(new XElement("genre", genre));
+            }
+
+            foreach (string tag in metadata.Tags)
+            {
+                root.Add(new XElement("tag", tag));
             }
 
             if (indexArtistsAsPeople && !string.IsNullOrWhiteSpace(track.Artist) && !string.Equals(track.Artist, "Unknown Artist", StringComparison.OrdinalIgnoreCase))
@@ -343,17 +414,14 @@ namespace Emby.Karaoke.Core.Library
                     new XElement("type", "Actor")));
             }
 
-            if (!string.IsNullOrWhiteSpace(track.Category))
-            {
-                root.Add(new XElement("tag", track.Category));
-            }
-
+            // Keep lockdata=false because remote metadata fetchers and savers are disabled on the Karaoke library;
+            // locking items prevents Emby from importing future plugin NFO improvements (new tags, genres, languages, studios).
             root.Add(
                 new XElement("uniqueid",
                     new XAttribute("type", "karaokeid"),
                     new XAttribute("default", "true"),
                     track.TrackId),
-                new XElement("lockdata", "true"));
+                new XElement("lockdata", "false"));
 
             var doc = new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
             using var ms = new MemoryStream();
@@ -363,6 +431,25 @@ namespace Emby.Karaoke.Core.Library
             }
 
             return Encoding.UTF8.GetString(ms.ToArray());
+        }
+
+        private static void AddUnique(List<string> list, string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return;
+            }
+
+            string trimmed = value.Trim();
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (string.Equals(list[i], trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
+
+            list.Add(trimmed);
         }
 
         public static string SanitizePathSegment(string input, int maxLength = 100)

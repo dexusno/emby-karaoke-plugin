@@ -142,7 +142,7 @@ namespace Emby.Karaoke.Tasks
                 DefaultLanguage = options.DefaultLanguage
             };
 
-            var (written, unchanged, removed) = mirrorSync.Sync(
+            var (written, unchanged, removed, trackMetadataByStrmPath) = mirrorSync.SyncWithMetadata(
                 tracks,
                 syncOptions,
                 p => progress?.Report(25 + (p * 20.0)),
@@ -182,60 +182,16 @@ namespace Emby.Karaoke.Tasks
                 indexSec,
                 mirrorSec);
 
-            if ((written > 0 || removed > 0 || libraryCreated) && karaokeLibraryId.HasValue)
+            if (karaokeLibraryId.HasValue)
             {
-                _logger.Info(
-                    "[Karaoke] Running targeted Emby metadata & artwork refresh for Karaoke library ID {0} only (waiting for full completion before reporting 100%).",
-                    karaokeLibraryId.Value);
-
-                var refreshOptions = new MetadataRefreshOptions(_fileSystem)
-                {
-                    Recursive = true,
-                    EnableRemoteContentProbe = false,
-                    EnableThumbnailImageExtraction = false,
-                    EnableSubtitleDownloading = false,
-                    MetadataRefreshMode = MetadataRefreshMode.Default,
-                    ImageRefreshMode = MetadataRefreshMode.Default,
-                    IsAutomated = true
-                };
-
-                var refreshSw = Stopwatch.StartNew();
-                runtime.BeginPluginRefresh();
-                try
-                {
-                    var embyProgress = new Progress<double>(p =>
-                    {
-                        double clamped = Math.Max(0.0, Math.Min(100.0, p));
-                        progress?.Report(45.0 + (clamped * 0.50));
-                    });
-
-                    Folder karaokeFolder = _libraryManager.GetItemById(karaokeLibraryId.Value) as Folder;
-                    if (karaokeFolder != null)
-                    {
-                        await karaokeFolder.ValidateChildren(embyProgress, cancellationToken, refreshOptions, recursive: true).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        _providerManager.QueueRefresh(karaokeLibraryId.Value, refreshOptions, RefreshPriority.Normal);
-                    }
-
-                    // Also await any residual queued local metadata/image refreshes so 100% truly means all titles & vendor cards are ready
-                    var queueProgress = new Progress<double>(p =>
-                    {
-                        double clamped = Math.Max(0.0, Math.Min(100.0, p));
-                        progress?.Report(95.0 + (clamped * 0.04));
-                    });
-
-                    await _providerManager.WaitForRefreshQueue(queueProgress, cancellationToken).ConfigureAwait(false);
-                }
-                finally
-                {
-                    runtime.EndPluginRefresh();
-                    refreshSw.Stop();
-                    _logger.Info(
-                        "[Karaoke] Emby Karaoke metadata & artwork refresh finished in {0:0.00}s.",
-                        refreshSw.Elapsed.TotalSeconds);
-                }
+                await RefreshAndReconcileEmbyLibraryAsync(
+                    karaokeLibraryId.Value,
+                    mirrorPath,
+                    trackMetadataByStrmPath,
+                    written > 0 || removed > 0 || libraryCreated,
+                    runtime,
+                    progress,
+                    cancellationToken).ConfigureAwait(false);
             }
             else if (written > 0 || removed > 0)
             {
@@ -243,6 +199,368 @@ namespace Emby.Karaoke.Tasks
             }
 
             progress?.Report(100);
+        }
+
+        private async Task RefreshAndReconcileEmbyLibraryAsync(
+            long karaokeLibraryId,
+            string mirrorPath,
+            IReadOnlyDictionary<string, KaraokeTrackMetadata> expectedByStrmPath,
+            bool mirrorChanged,
+            KaraokeRuntime runtime,
+            IProgress<double> progress,
+            CancellationToken cancellationToken)
+        {
+            var refreshSw = Stopwatch.StartNew();
+            runtime.BeginPluginRefresh();
+            try
+            {
+                // If Emby was already running an earlier manual 'Scan Library Files' started BEFORE our mirror
+                // finished writing new .strm/.nfo files, wait for it to finish first so our post-mirror discovery
+                // never races against stale directory listings.
+                if (_providerManager.IsProcessingRefreshQueue)
+                {
+                    _logger.Info("[Karaoke] Waiting for active Emby refresh queue to settle before post-mirror Karaoke sync...");
+                    await _providerManager.WaitForRefreshQueue(null, cancellationToken).ConfigureAwait(false);
+                }
+
+                progress?.Report(48);
+
+                BaseItem[] dbItems = QueryKaraokeVideoItems(karaokeLibraryId, cancellationToken);
+                List<string> missingStrms = FindMissingStrmPaths(dbItems, expectedByStrmPath);
+                bool needsDiscovery = mirrorChanged || missingStrms.Count > 0;
+
+                if (needsDiscovery)
+                {
+                    _logger.Info(
+                        "[Karaoke] Running targeted Emby discovery & artwork refresh for Karaoke library ID {0} (MirrorChanged={1}, MissingInDb={2})...",
+                        karaokeLibraryId,
+                        mirrorChanged,
+                        missingStrms.Count);
+
+                    Folder targetFolder = (_libraryManager.FindByPath(mirrorPath, isFolder: true) as Folder)
+                        ?? (_libraryManager.GetItemById(karaokeLibraryId) as Folder);
+
+                    var refreshOptions = CreateFastLocalRefreshOptions(MetadataRefreshMode.Default);
+                    var embyProgress = new Progress<double>(p =>
+                    {
+                        double clamped = Math.Max(0.0, Math.Min(100.0, p));
+                        progress?.Report(48.0 + (clamped * 0.24));
+                    });
+
+                    if (targetFolder != null)
+                    {
+                        await targetFolder.ValidateChildren(embyProgress, cancellationToken, refreshOptions, recursive: true).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        _providerManager.QueueRefresh(karaokeLibraryId, refreshOptions, RefreshPriority.Normal);
+                    }
+
+                    await _providerManager.WaitForRefreshQueue(null, cancellationToken).ConfigureAwait(false);
+                    dbItems = QueryKaraokeVideoItems(karaokeLibraryId, cancellationToken);
+                    missingStrms = FindMissingStrmPaths(dbItems, expectedByStrmPath);
+
+                    // If any brand-new .strm files were still missed due to cached directory mtimes from an earlier
+                    // concurrent scan, run one targeted refresh on only the affected folders (or mirror root for new folders).
+                    if (missingStrms.Count > 0)
+                    {
+                        _logger.Info(
+                            "[Karaoke] {0} new track(s) not yet registered in Emby DB after initial pass; running targeted folder discovery...",
+                            missingStrms.Count);
+
+                        bool hasUnindexedArtistFolder = false;
+                        var foldersToRefresh = new HashSet<Folder>();
+
+                        foreach (string missingPath in missingStrms)
+                        {
+                            string parentDir = Path.GetDirectoryName(missingPath);
+                            if (string.IsNullOrWhiteSpace(parentDir))
+                            {
+                                continue;
+                            }
+
+                            if (_libraryManager.FindByPath(parentDir, isFolder: true) is Folder artistFolder)
+                            {
+                                foldersToRefresh.Add(artistFolder);
+                            }
+                            else
+                            {
+                                hasUnindexedArtistFolder = true;
+                            }
+                        }
+
+                        var targetedRefresh = CreateFastLocalRefreshOptions(MetadataRefreshMode.FullRefresh);
+
+                        if (hasUnindexedArtistFolder && targetFolder != null)
+                        {
+                            await targetFolder.ValidateChildren(null, cancellationToken, targetedRefresh, recursive: true).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            foreach (Folder folder in foldersToRefresh)
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                await folder.ValidateChildren(null, cancellationToken, targetedRefresh, recursive: false).ConfigureAwait(false);
+                            }
+                        }
+
+                        await _providerManager.WaitForRefreshQueue(null, cancellationToken).ConfigureAwait(false);
+                        dbItems = QueryKaraokeVideoItems(karaokeLibraryId, cancellationToken);
+                        missingStrms = FindMissingStrmPaths(dbItems, expectedByStrmPath);
+                    }
+                }
+
+                progress?.Report(76);
+
+                // Direct batched Emby DB metadata reconciliation:
+                // Unlocks legacy lockdata=true items and writes exact Genres (incl. Language), Tags, Studios (Vendor),
+                // Titles, SortNames, Overview, and Taglines straight into library.db so updates appear immediately
+                // across all clients without requiring a full library wipe or slow NFO re-scrape.
+                var metaSw = Stopwatch.StartNew();
+                var (updatedCount, unlockedCount) = ReconcileItemMetadataInBatches(
+                    dbItems,
+                    expectedByStrmPath,
+                    p => progress?.Report(76.0 + (p * 23.0)),
+                    cancellationToken);
+                metaSw.Stop();
+
+                _logger.Info(
+                    "[Karaoke] Emby Karaoke metadata & artwork sync complete in {0:0.00}s (MetadataReconcile={1:0.00}s). DBTracks={2}/{3}, Updated={4} (Unlocked={5}), MissingInDb={6}.",
+                    refreshSw.Elapsed.TotalSeconds,
+                    metaSw.Elapsed.TotalSeconds,
+                    dbItems.Length,
+                    expectedByStrmPath.Count,
+                    updatedCount,
+                    unlockedCount,
+                    missingStrms.Count);
+            }
+            finally
+            {
+                runtime.EndPluginRefresh();
+                refreshSw.Stop();
+            }
+        }
+
+        private MetadataRefreshOptions CreateFastLocalRefreshOptions(MetadataRefreshMode metadataMode)
+        {
+            return new MetadataRefreshOptions(_fileSystem)
+            {
+                Recursive = true,
+                EnableRemoteContentProbe = false,
+                EnableThumbnailImageExtraction = false,
+                EnableSubtitleDownloading = false,
+                MetadataRefreshMode = metadataMode,
+                ImageRefreshMode = MetadataRefreshMode.Default,
+                IsAutomated = true
+            };
+        }
+
+        private BaseItem[] QueryKaraokeVideoItems(long karaokeLibraryId, CancellationToken cancellationToken)
+        {
+            return _libraryManager.GetItemList(
+                new InternalItemsQuery
+                {
+                    AncestorIds = new[] { karaokeLibraryId },
+                    Recursive = true,
+                    IncludeItemTypes = new[] { "Video" }
+                },
+                cancellationToken) ?? Array.Empty<BaseItem>();
+        }
+
+        private static List<string> FindMissingStrmPaths(
+            BaseItem[] dbItems,
+            IReadOnlyDictionary<string, KaraokeTrackMetadata> expectedByStrmPath)
+        {
+            bool isCaseSensitiveFs = Path.DirectorySeparatorChar == '/';
+            StringComparer comparer = isCaseSensitiveFs ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+            var present = new HashSet<string>(comparer);
+
+            for (int i = 0; i < dbItems.Length; i++)
+            {
+                string path = dbItems[i]?.Path;
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    present.Add(path);
+                }
+            }
+
+            var missing = new List<string>();
+            foreach (string expectedPath in expectedByStrmPath.Keys)
+            {
+                if (!present.Contains(expectedPath))
+                {
+                    missing.Add(expectedPath);
+                }
+            }
+
+            return missing;
+        }
+
+        private (int Updated, int Unlocked) ReconcileItemMetadataInBatches(
+            BaseItem[] dbItems,
+            IReadOnlyDictionary<string, KaraokeTrackMetadata> expectedByStrmPath,
+            Action<double> progressCallback,
+            CancellationToken cancellationToken)
+        {
+            var dirtyItems = new List<BaseItem>();
+            int unlockedCount = 0;
+
+            // Optional case-insensitive fallback lookup in case Emby normalized path casing
+            Dictionary<string, KaraokeTrackMetadata> caseInsensitiveLookup = null;
+
+            for (int i = 0; i < dbItems.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                BaseItem item = dbItems[i];
+                if (item == null || string.IsNullOrWhiteSpace(item.Path))
+                {
+                    continue;
+                }
+
+                if (!expectedByStrmPath.TryGetValue(item.Path, out KaraokeTrackMetadata expected))
+                {
+                    if (caseInsensitiveLookup == null)
+                    {
+                        caseInsensitiveLookup = new Dictionary<string, KaraokeTrackMetadata>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var kvp in expectedByStrmPath)
+                        {
+                            if (!caseInsensitiveLookup.ContainsKey(kvp.Key))
+                            {
+                                caseInsensitiveLookup[kvp.Key] = kvp.Value;
+                            }
+                        }
+                    }
+
+                    if (!caseInsensitiveLookup.TryGetValue(item.Path, out expected))
+                    {
+                        continue;
+                    }
+                }
+
+                item.EnsureTaggedItemsLoaded();
+
+                string[] expectedStudios = string.IsNullOrWhiteSpace(expected.Studio)
+                    ? Array.Empty<string>()
+                    : new[] { expected.Studio };
+
+                bool wasLocked = item.IsLocked || (item.LockedFields != null && item.LockedFields.Length > 0);
+                bool needsUpdate = wasLocked
+                    || !string.Equals(item.Name ?? string.Empty, expected.Title ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(item.SortName ?? string.Empty, expected.SortTitle ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(item.Overview ?? string.Empty, expected.Overview ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(item.Tagline ?? string.Empty, expected.Tagline ?? string.Empty, StringComparison.Ordinal)
+                    || !SetEqualsIgnoreCase(item.Genres, expected.Genres)
+                    || !SetEqualsIgnoreCase(item.Tags, expected.Tags)
+                    || !SetEqualsIgnoreCase(item.Studios, expectedStudios);
+
+                if (!needsUpdate)
+                {
+                    continue;
+                }
+
+                if (wasLocked)
+                {
+                    unlockedCount++;
+                }
+
+                item.IsLocked = false;
+                item.LockedFields = Array.Empty<MetadataFields>();
+                item.Name = expected.Title;
+                item.SortName = expected.SortTitle;
+                item.Overview = expected.Overview;
+                item.Tagline = expected.Tagline;
+                item.SetGenres(expected.Genres);
+                item.SetTags(expected.Tags);
+                item.SetStudios(expectedStudios);
+
+                dirtyItems.Add(item);
+            }
+
+            if (dirtyItems.Count == 0)
+            {
+                progressCallback?.Invoke(1.0);
+                return (0, 0);
+            }
+
+            const int batchSize = 500;
+            int updatedCount = 0;
+
+            for (int offset = 0; offset < dirtyItems.Count; offset += batchSize)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int count = Math.Min(batchSize, dirtyItems.Count - offset);
+                var batch = dirtyItems.GetRange(offset, count);
+
+                try
+                {
+                    _libraryManager.UpdateItems(
+                        batch,
+                        parent: null,
+                        ItemUpdateType.MetadataEdit,
+                        setDateLastSaved: true,
+                        saveMetadata: false,
+                        metadataRefreshOptions: null,
+                        cancellationToken);
+                    updatedCount += batch.Count;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception batchEx)
+                {
+                    _logger.Warn("[Karaoke] Batch metadata update failed for {0} items ({1}); retrying individually.", batch.Count, batchEx.Message);
+                    foreach (BaseItem single in batch)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        try
+                        {
+                            _libraryManager.UpdateItem(single, single.Parent, ItemUpdateType.MetadataEdit);
+                            updatedCount++;
+                        }
+                        catch (Exception itemEx)
+                        {
+                            _logger.Warn("[Karaoke] Failed to update metadata for '{0}': {1}", single.Path, itemEx.Message);
+                        }
+                    }
+                }
+
+                progressCallback?.Invoke((double)(offset + count) / dirtyItems.Count);
+            }
+
+            return (updatedCount, unlockedCount);
+        }
+
+        private static bool SetEqualsIgnoreCase(string[] current, string[] expected)
+        {
+            int curLen = current?.Length ?? 0;
+            int expLen = expected?.Length ?? 0;
+
+            if (curLen == 0 && expLen == 0)
+            {
+                return true;
+            }
+
+            if (curLen != expLen)
+            {
+                return false;
+            }
+
+            var set = new HashSet<string>(current, StringComparer.OrdinalIgnoreCase);
+            if (set.Count != expLen)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < expLen; i++)
+            {
+                if (!set.Contains(expected[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private async Task<string> ResolveStreamBaseUrlAsync(KaraokePluginOptions options, CancellationToken cancellationToken)

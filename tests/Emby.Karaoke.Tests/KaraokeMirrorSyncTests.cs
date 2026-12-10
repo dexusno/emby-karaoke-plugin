@@ -89,7 +89,7 @@ namespace Emby.Karaoke.Tests
             Assert.Contains("Karaoke", tags);
             Assert.Contains("CDG", tags);
             Assert.Equal("aaa111bbb222ccc333ddd444", doc.Root?.Element("uniqueid")?.Value);
-            Assert.Equal("true", doc.Root?.Element("lockdata")?.Value);
+            Assert.Equal("false", doc.Root?.Element("lockdata")?.Value);
 
             // Trailing /emby in base URL must not double up
             string dedupUrl = KaraokeMirrorSync.BuildStrmContent(tracks[0], "http://192.168.1.50:8096/emby/", "test-secret-key");
