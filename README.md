@@ -2,21 +2,65 @@
 
 An official-SDK, `.NET Standard 2.0` **Emby Server** plugin (built and verified on **Emby Server 4.10+**) that brings native karaoke library indexing and playback for **zipped `CD+G + MP3` (`.zip`)**, **loose `.cdg + .mp3` pairs**, and **native karaoke video files** to **every Emby client** (Smart TVs, Emby Web, Windows, macOS, iOS, Android, Roku, Apple TV, Shield) — with zero client modifications and zero clutter in Movies, TV Shows, Music, or Audiobooks.
 
+![Emby Karaoke Library Preview](docs/karaoke-library-preview.png)
+
+---
+
+## Quick Start (Minimum Setup — 5 Minutes)
+
+Just want to get karaoke playing fast without reading the architecture deep dive? Follow these 4 steps — the plugin's defaults handle everything else automatically.
+
+> **Safe with Existing Libraries (Including Existing Home Videos!):**
+> Emby Karaoke creates and manages its own dedicated **`Home videos & photos`** library (default name: **`Karaoke`**) pointed strictly at its internal mirror folder.
+> - **Already have a Home Videos / Home Movies library?** **Installing this plugin will NOT touch, merge, or break it.** Emby natively supports multiple separate `Home videos & photos` libraries side by side — your existing Home Videos library stays 100% separate and untouched, alongside your Movies, TV Shows, Music, and Audiobooks. *(The only place multiple Home Videos libraries appear together is if you click the **Videos** tab in Emby's global Search bar; inside each library they remain completely isolated.)*
+> - **Your original karaoke files are never modified** — they can even be mounted read-only.
+
+### Step 1 — Install the Plugin & Restart Emby
+Copy the single **`Emby.Karaoke.dll`** file into your Emby Server `plugins/` folder and restart Emby:
+- **Linux (Debian / Ubuntu / Proxmox):** `/var/lib/emby/plugins/Emby.Karaoke.dll` *(owned by `emby:emby`, mode `644`)* → `sudo systemctl restart emby-server`
+- **Windows:** `%AppData%\Emby-Server\programdata\plugins\Emby.Karaoke.dll` *(or `C:\ProgramData\Emby-Server\programdata\plugins\`)* → restart Emby Server
+- **Docker / Unraid / Synology:** `<emby-config-volume>/plugins/Emby.Karaoke.dll` → restart container
+
+### Step 2 — Point the Plugin at Your Karaoke Folder
+1. Open **Emby Dashboard → Plugins → Emby Karaoke**.
+2. Set **Karaoke Archive Folder** to the root folder holding your `.zip` CD+G tracks, `.cdg+.mp3` pairs, and/or karaoke video files (e.g., `/media/CDG` or `M:\CDG`).
+3. *(Only if remote WAN users play outside your home network)* Set **Public / Server Stream Base URL** to your external Emby URL (e.g., `https://emby.yourdomain.com`). Leave blank for LAN-only use.
+4. Leave all other settings at their defaults and click **Save**.
+
+### Step 3 — Run the Initial Library Sync
+1. Go to **Emby Dashboard → Scheduled Tasks → Karaoke → Sync Karaoke Library** and click **Play**.
+2. Wait until the progress bar reaches **100%** — the plugin automatically creates the optimized **Karaoke** (`Home videos & photos`) library, builds the lightweight mirror, generates 16:9 vendor artwork cards, and finishes all metadata imports before completing.
+
+### Step 4 — Enable User Access & Sing!
+Go to **Emby Dashboard → Users → [User] → Access**, enable **Karaoke** (or *Enable access to all libraries*), and open **Karaoke** on any TV, phone, tablet, or browser. To add new songs later, simply click **`••• → Scan Library Files`** on the Karaoke library card!
+
+### What Your Source Folder Can Look Like
+Flat folders and existing legacy collections work out of the box (using DiscID prefixes), or organize by `<Language>/<Vendor>/<Disc>/` for automatic language and vendor badges:
+
+```text
+/media/CDG/
+├── Sound Choice/SC8501/SC8501-01 - Queen - Bohemian Rhapsody.zip
+├── Sunfly/SF304/SF304-02 - Adele - Rolling In The Deep.zip
+├── Norwegian/NORSK01/NORSK01-01 - Postgirobygget - Idyll.zip
+└── Swedish/Video/SVENSKV1-02 - Gyllene Tider - Sommartider.mp4
+```
+
 ---
 
 ## Table of Contents
 
-1. [How It Works (Architecture Overview)](#how-it-works-architecture-overview)
-2. [Key Features](#key-features)
-3. [Supported Formats, Naming & Folder Conventions](#supported-formats-naming--folder-conventions)
-4. [Automatic Language & CD+G Vendor Detection](#automatic-language--cdg-vendor-detection)
-5. [Step-by-Step Installation & Setup Guide](#step-by-step-installation--setup-guide)
-6. [Complete Plugin Settings Reference (Every Option Explained)](#complete-plugin-settings-reference-every-option-explained)
-7. [Emby Library Configuration Checklist](#emby-library-configuration-checklist)
-8. [Browsing, Searching & Filtering Karaoke in Emby](#browsing-searching--filtering-karaoke-in-emby)
-9. [Customizing Vendor Artwork & `vendors.json`](#customizing-vendor-artwork--vendorsjson)
-10. [Diagnostics, Archive Verification & Troubleshooting](#diagnostics-archive-verification--troubleshooting)
-11. [Building & Testing from Source](#building--testing-from-source)
+1. [Quick Start (Minimum Setup — 5 Minutes)](#quick-start-minimum-setup--5-minutes)
+2. [How It Works (Architecture Overview)](#how-it-works-architecture-overview)
+3. [Key Features](#key-features)
+4. [Supported Formats, Naming & Folder Conventions](#supported-formats-naming--folder-conventions)
+5. [Automatic Language & CD+G Vendor Detection](#automatic-language--cdg-vendor-detection)
+6. [Detailed Installation & Setup Guide](#step-by-step-installation--setup-guide)
+7. [Complete Plugin Settings Reference (Every Option Explained)](#complete-plugin-settings-reference-every-option-explained)
+8. [Emby Library Configuration Checklist](#emby-library-configuration-checklist)
+9. [Browsing, Searching & Filtering Karaoke in Emby](#browsing-searching--filtering-karaoke-in-emby)
+10. [Customizing Vendor Artwork & `vendors.json`](#customizing-vendor-artwork--vendorsjson)
+11. [Diagnostics, Archive Verification & Troubleshooting](#diagnostics-archive-verification--troubleshooting)
+12. [Building & Testing from Source](#building--testing-from-source)
 
 ---
 
@@ -298,7 +342,7 @@ When **Auto-Create 'Home Videos' Library** is enabled, the plugin configures all
 
 | Emby Library Setting | Recommended Value | Why |
 |---|---|---|
-| **Content Type** | **Home videos & photos** | Completely isolates karaoke from Movies, TV Shows, Music, Music Artists, and Audiobooks. |
+| **Content Type** | **Home videos & photos** | Completely isolates karaoke from Movies, TV Shows, Music, Music Artists, and Audiobooks — and stays 100% separate from any existing **Home videos & photos** library you already have (Emby supports multiple independent Home Videos libraries). |
 | **Folder Path** | Plugin's Mirror Folder (e.g., `/var/lib/emby/plugins/Emby.Karaoke/Library`) | **Never** point Emby directly at your raw `/media/CDG` `.zip` archive — Emby scans the `.strm`/`.nfo` mirror. |
 | **Enable Photos** | **Off** | Stops Emby from showing vendor `.png` cards as standalone photos. |
 | **Real-time monitoring** | **Off** | Prevents Linux `inotify` watch exhaustion across thousands of artist folders; the plugin triggers refreshes directly. |
