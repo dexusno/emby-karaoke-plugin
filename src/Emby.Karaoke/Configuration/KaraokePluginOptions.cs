@@ -8,7 +8,7 @@ namespace Emby.Karaoke.Configuration
     public sealed class KaraokePluginOptions : EditableOptionsBase
     {
         public static string PluginVersionString =>
-            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.7.0";
+            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.7.1";
 
         public override string EditorTitle => $"Emby Karaoke Settings (v{PluginVersionString})";
 

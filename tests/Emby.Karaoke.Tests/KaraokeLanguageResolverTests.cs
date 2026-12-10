@@ -20,6 +20,15 @@ namespace Emby.Karaoke.Tests
         [InlineData("Misc/CUSTOM04 - Rammstein - Du Hast Über Alles.zip", "CUSTOM04", "Rammstein", "Du Hast Über Alles", "German")]
         [InlineData("Misc/CUSTOM05 - Shakira - Corazón Sin Vida.zip", "CUSTOM05", "Shakira", "Corazón Sin Vida", "Spanish")]
         [InlineData("Main/Sound Choice/SC8501/SC8501-01 - Queen - Bohemian Rhapsody.zip", "SC8501-01", "Queen", "Bohemian Rhapsody", "English")]
+        [InlineData("Main/Sunfly/SF367/SF367-01 - Major Lazer ft Justin Bieber & MØ - Cold Water.zip", "SF367-01", "Major Lazer ft Justin Bieber & MØ", "Cold Water", "English")]
+        [InlineData("Main/Sunfly/SF367/SF367-02 - MØ - Who Do You Think Of.zip", "SF367-02", "MØ", "Who Do You Think Of", "English")]
+        [InlineData("Main/CCHM/CCHM - Blue Öyster Cult - (Don't Fear) The Reaper.zip", "CCHM", "Blue Öyster Cult", "(Don't Fear) The Reaper", "English")]
+        [InlineData("Main/Sound Choice/SC8100/SC8100-01 - Mötley Crüe - Kickstart My Heart.zip", "SC8100-01", "Mötley Crüe", "Kickstart My Heart", "English")]
+        [InlineData("Main/Sunfly/SF243/SF243-07 - Robbie Williams - Sin Sin Sin.zip", "SF243-07", "Robbie Williams", "Sin Sin Sin", "English")]
+        [InlineData("Main/KaraokeVersion/KV-64936 - Miranda Lambert - Sin For A Sin.zip", "KV-64936", "Miranda Lambert", "Sin For A Sin", "English")]
+        [InlineData("Main/KaraokeVersion/KV-166946 - Celia Cruz - Celia's Oye Como Va (Oye Como Va).zip", "KV-166946", "Celia Cruz", "Celia's Oye Como Va (Oye Como Va)", "Spanish")]
+        [InlineData("Main/Sound Choice/SC1711/SC1711-02 - Traditionell - In München Steht Das Hofbrauhaus.zip", "SC1711-02", "Traditionell", "In München Steht Das Hofbrauhaus", "German")]
+        [InlineData("Main/Top Tunes/TU178/TU178-11 - Edith Piaf - La Vie En Rose (French).zip", "TU178-11", "Edith Piaf", "La Vie En Rose (French)", "French")]
         public void Resolve_DetectsLanguagesUniversallyAcrossFoldersPrefixesBracketsAndDiacritics(
             string relPath,
             string discId,

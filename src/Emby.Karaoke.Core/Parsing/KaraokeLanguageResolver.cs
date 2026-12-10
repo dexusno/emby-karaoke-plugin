@@ -180,7 +180,7 @@ namespace Emby.Karaoke.Core.Parsing
 
         private static readonly HashSet<string> SpanishWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "amor", "corazón", "corazon", "vida", "noche", "contigo", "quiero", "eres", "como", "para", "siempre", "sin", "ti", "te", "por"
+            "oye", "como", "amor", "corazón", "corazon", "vida", "noche", "contigo", "quiero", "eres", "siempre", "besame", "bésame", "bailando", "despacito", "corazones"
         };
 
         public static string Resolve(KaraokeTrack track, string defaultLanguage = "English")
@@ -204,18 +204,20 @@ namespace Emby.Karaoke.Core.Parsing
                 return fromDisc;
             }
 
-            // 3. Explicit bracketed language tag in filename/title (e.g. "[NO]", "[SV]", "(Spanish)")
+            // 3. Explicit bracketed language tag in filename/title (e.g. "[NO]", "[SV]", "(Spanish)", "(French)")
             string fromBrackets = ResolveFromBracketTags(Path.GetFileNameWithoutExtension(track.SourcePath ?? string.Empty));
             if (!string.IsNullOrEmpty(fromBrackets))
             {
                 return fromBrackets;
             }
 
-            // 4. Universal Unicode script & diacritic/word cues on Artist + Title
-            string fromText = ResolveFromTextCues($"{track.Artist} {track.Title}");
-            if (!string.IsNullOrEmpty(fromText))
+            // 4. Universal Unicode script & diacritic/word cues on SONG TITLE ONLY.
+            // Never inspect Artist names here: artists with diacritics or metal umlauts (e.g. MØ, Blue Öyster Cult,
+            // Mötley Crüe, Motörhead, Björk, Beyoncé) frequently sing in English and must not trigger false tags.
+            string fromTitle = ResolveFromTextCues(track.Title);
+            if (!string.IsNullOrEmpty(fromTitle))
             {
-                return fromText;
+                return fromTitle;
             }
 
             return NormalizeDefault(defaultLanguage);
@@ -322,6 +324,7 @@ namespace Emby.Karaoke.Core.Parsing
             }
 
             string[] words = WordSplitRegex.Split(text).Where(w => w.Length > 0).ToArray();
+            var distinctWords = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase);
             bool hasAeOe = text.IndexOfAny(new[] { 'æ', 'Æ', 'ø', 'Ø' }) >= 0;
             bool hasAOUmlaut = text.IndexOfAny(new[] { 'ä', 'Ä', 'ö', 'Ö' }) >= 0;
             bool hasAa = text.IndexOfAny(new[] { 'å', 'Å' }) >= 0;
@@ -335,8 +338,8 @@ namespace Emby.Karaoke.Core.Parsing
 
             if (hasAeOe)
             {
-                int danishHits = words.Count(w => DanishWords.Contains(w));
-                int norwegianHits = words.Count(w => NorwegianWords.Contains(w));
+                int danishHits = distinctWords.Count(w => DanishWords.Contains(w));
+                int norwegianHits = distinctWords.Count(w => NorwegianWords.Contains(w));
                 return danishHits > norwegianHits ? "Danish" : "Norwegian";
             }
 
@@ -347,8 +350,8 @@ namespace Emby.Karaoke.Core.Parsing
 
             if (hasAOUmlaut)
             {
-                int germanHits = words.Count(w => GermanWords.Contains(w));
-                int swedishHits = words.Count(w => SwedishWords.Contains(w));
+                int germanHits = distinctWords.Count(w => GermanWords.Contains(w));
+                int swedishHits = distinctWords.Count(w => SwedishWords.Contains(w));
                 if (hasAa || swedishHits >= germanHits)
                 {
                     return "Swedish";
@@ -359,16 +362,25 @@ namespace Emby.Karaoke.Core.Parsing
 
             if (hasAa)
             {
-                int swedishHits = words.Count(w => SwedishWords.Contains(w));
-                int norwegianHits = words.Count(w => NorwegianWords.Contains(w));
+                int swedishHits = distinctWords.Count(w => SwedishWords.Contains(w));
+                int norwegianHits = distinctWords.Count(w => NorwegianWords.Contains(w));
                 return swedishHits > norwegianHits ? "Swedish" : "Norwegian";
             }
 
-            // High-confidence multi-word Spanish cue without diacritics
-            int spanishWordHits = words.Count(w => SpanishWords.Contains(w));
-            if (spanishWordHits >= 2)
+            // High-confidence multi-word cues on distinct title words without diacritics
+            if (distinctWords.Count(w => SpanishWords.Contains(w)) >= 2)
             {
                 return "Spanish";
+            }
+
+            if (distinctWords.Count(w => NorwegianWords.Contains(w)) >= 2)
+            {
+                return "Norwegian";
+            }
+
+            if (distinctWords.Count(w => SwedishWords.Contains(w)) >= 2)
+            {
+                return "Swedish";
             }
 
             return null;

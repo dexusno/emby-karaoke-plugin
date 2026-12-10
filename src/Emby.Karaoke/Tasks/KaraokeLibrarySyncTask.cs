@@ -220,10 +220,15 @@ namespace Emby.Karaoke.Tasks
                 if (_providerManager.IsProcessingRefreshQueue)
                 {
                     _logger.Info("[Karaoke] Waiting for active Emby refresh queue to settle before post-mirror Karaoke sync...");
-                    await _providerManager.WaitForRefreshQueue(null, cancellationToken).ConfigureAwait(false);
+                    var settleProgress = new Progress<double>(p =>
+                    {
+                        double clamped = Math.Max(0.0, Math.Min(100.0, p));
+                        progress?.Report(45.0 + (clamped * 0.15));
+                    });
+                    await _providerManager.WaitForRefreshQueue(settleProgress, cancellationToken).ConfigureAwait(false);
                 }
 
-                progress?.Report(48);
+                progress?.Report(60);
 
                 BaseItem[] dbItems = QueryKaraokeVideoItems(karaokeLibraryId, cancellationToken);
                 List<string> missingStrms = FindMissingStrmPaths(dbItems, expectedByStrmPath);
@@ -244,7 +249,7 @@ namespace Emby.Karaoke.Tasks
                     var embyProgress = new Progress<double>(p =>
                     {
                         double clamped = Math.Max(0.0, Math.Min(100.0, p));
-                        progress?.Report(48.0 + (clamped * 0.24));
+                        progress?.Report(60.0 + (clamped * 0.12));
                     });
 
                     if (targetFolder != null)
@@ -256,7 +261,12 @@ namespace Emby.Karaoke.Tasks
                         _providerManager.QueueRefresh(karaokeLibraryId, refreshOptions, RefreshPriority.Normal);
                     }
 
-                    await _providerManager.WaitForRefreshQueue(null, cancellationToken).ConfigureAwait(false);
+                    var queueProgress = new Progress<double>(p =>
+                    {
+                        double clamped = Math.Max(0.0, Math.Min(100.0, p));
+                        progress?.Report(72.0 + (clamped * 0.04));
+                    });
+                    await _providerManager.WaitForRefreshQueue(queueProgress, cancellationToken).ConfigureAwait(false);
                     dbItems = QueryKaraokeVideoItems(karaokeLibraryId, cancellationToken);
                     missingStrms = FindMissingStrmPaths(dbItems, expectedByStrmPath);
 

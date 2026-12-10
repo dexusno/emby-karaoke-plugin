@@ -2,6 +2,13 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.7.1] - 2026-12-10
+### Fixed
+- **Eliminated Artist-Name Diacritic & Repeated-Word Language False Positives (`KaraokeLanguageResolver`)**:
+  - Restricted text/diacritic language heuristics strictly to the **song title** (never the artist name), so artists with stylistic diacritics or umlauts singing in English (e.g., `MØ - Cold Water`, `MØ - Who Do You Think Of`, `Blue Öyster Cult - (Don't Fear) The Reaper`, `Mötley Crüe`) are no longer misclassified as Norwegian, Swedish, or German.
+  - Removed the English homograph `"sin"` from `SpanishWords` and required distinct title word matches so English titles like `Robbie Williams - Sin Sin Sin` and `Miranda Lambert - Sin For A Sin` stay `English` while genuine Spanish tracks (`Oye Como Va`) still match `Spanish`.
+- **Smooth Dashboard Progress During Active Emby Refresh Wait (`KaraokeLibrarySyncTask`)**: Wired live `WaitForRefreshQueue` progress callbacks into the 45%–76% band so the Emby Scheduled Task progress bar advances continuously instead of pausing at 45%.
+
 ## [1.2.7] - 2026-12-10
 ### Fixed
 - **Fixed Locked Existing Items Blocking New Language Tags & Genres (`IsLocked = 1`)**: Previously, generated `.nfo` files wrote `<lockdata>true</lockdata>`, causing Emby to lock all previously indexed karaoke tracks (`IsLocked = 1`) and ignore subsequent `.nfo` updates (such as the new `Norwegian`, `Swedish`, `Danish`, and `English` language genres and tags introduced in v1.2.6).
