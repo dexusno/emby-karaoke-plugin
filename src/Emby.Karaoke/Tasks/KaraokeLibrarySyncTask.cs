@@ -134,7 +134,9 @@ namespace Emby.Karaoke.Tasks
                 LayoutMode = options.LayoutMode,
                 IncludeKaraokeLabelInTitle = options.IncludeKaraokeLabelInTitle,
                 IndexArtistsAsPeople = options.IndexArtistsAsPeople,
-                WriteNfoFiles = true
+                WriteNfoFiles = true,
+                GenerateVendorArtwork = options.GenerateVendorArtwork,
+                ArtworkDirectory = Path.Combine(runtime.GetPluginDataDirectory(), "Artwork")
             };
 
             var (written, unchanged, removed) = mirrorSync.Sync(
@@ -188,7 +190,7 @@ namespace Emby.Karaoke.Tasks
                     EnableThumbnailImageExtraction = false,
                     EnableSubtitleDownloading = false,
                     MetadataRefreshMode = MetadataRefreshMode.Default,
-                    ImageRefreshMode = MetadataRefreshMode.ValidationOnly,
+                    ImageRefreshMode = MetadataRefreshMode.Default,
                     IsAutomated = true
                 };
 

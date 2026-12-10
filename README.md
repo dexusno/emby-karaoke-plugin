@@ -1,47 +1,179 @@
 # Emby Karaoke Plugin
 
-An official-SDK, `.NET Standard 2.0` **Emby Server** plugin (built against the Emby **4.10** SDK) that adds native karaoke support for **zipped `CDG + MP3` (`.zip`)**, **loose `.cdg + .mp3` pairs**, and **karaoke video files** (`.mp4`, `.mkv`, `.mpg`, `.avi`, etc.) across **all native Emby clients** (Smart TVs, Emby for Windows, Emby Web, iOS, and Android).
+An official-SDK, `.NET Standard 2.0` **Emby Server** plugin (tested on **Emby Server 4.10+**) that adds native karaoke library indexing and playback for **zipped `CDG + MP3` (`.zip`)**, **loose `.cdg + .mp3` pairs**, and **native karaoke video files** across **all native Emby clients** (Smart TVs, Emby for Windows, Emby Web, iOS, Android, Roku, Apple TV) with zero client modifications.
 
-## Key Features
+---
 
-- **Zero External FFmpeg Setup (Cross-Platform):** Includes a built-in pure-C# Red Book **CD+G decoder** (`CdgDecoder`) directly inside the ~100 KB `Emby.Karaoke.dll`. If Emby's bundled FFmpeg omits the `cdg` demuxer, the plugin automatically decodes `.cdg` frames itself and pipes standard video frames + MP3 audio directly into Emby's own bundled FFmpeg (including automatic `LD_LIBRARY_PATH` setup on Linux).
-- **Instant Progressive Startup & Ultra-Low Server Load for Multi-User Servers:**
-  - **Progressive Live Fragmented MP4 Streaming:** Uncached CD+G tracks start playing in **~1–2 seconds** as soon as the first video fragment is written, while finishing in the background into the shared LRU cache for **~8 ms instant replays**.
-  - **Visuals-Only Transcoding (`-c:a copy`):** Only the 300×216 CD+G graphics are encoded (exact 2× sharp pixel scaling `600×432` @ `15 fps`, `BelowNormal` priority, configurable up to 32 threads); original MP3/M4A/AAC audio is muxed directly with **zero audio re-encoding**.
-  - **Shared LRU Disk Cache** (10 GB default ≈ 2,000+ songs at **0% CPU on replays**), **concurrent request deduplication**, and a **max concurrent encode limit** (default 2).
-  - Automatically prefers Linux `/opt/emby-server/bin/emby-ffmpeg` when available and supports optional NVIDIA NVENC (`h264_nvenc`) with automatic CPU fallback.
-- **Dedicated `Home Videos` Library Isolation & Clean Home Screen:** Indexes your archive into a dedicated **Home Videos** library named **Karaoke** via a lightweight `.strm` + `.nfo` mirror folder—leaving original files untouched, keeping Movies, TV Shows, Music (including Music Artists), and Audiobooks completely clutter-free, and automatically hiding karaoke playback from every user's **Continue Watching** row. Filtering search results by Emby's built-in **Videos** tab isolates karaoke tracks in one click.
-- **Targeted Karaoke-Only Refresh:** Sync refreshes only the Karaoke library ID with remote probing, Screen Grabber, and thumbnail/chapter extraction disabled—never triggering a full scan of your other libraries.
-- **Naming Convention Parsing:** Parses `DiscID - Artist - Title` (plus 4+ hyphen song titles, `_-_` underscore separators, and `"Last, First"` artist normalization such as `Hollies, The` → `The Hollies`), ignoring `.kmh`, `.db`, `.nfo`, `.jpg`, `.rar`, and `.txt` auxiliary files.
-- **Native Video Passthrough:** All common karaoke video containers (`.mp4`, `.mkv`, `.mpg`, `.mpeg`, `.avi`, `.webm`, `.mov`, `.m4v`, `.wmv`, `.flv`, `.ts`, `.m2ts`, `.vob`, `.ogv`, `.3gp`, etc.) are referenced directly so Emby handles native Direct Play (or Premiere transcoding only when required by a specific client) with zero plugin transcoding or file duplication.
-- **Anti-Collapse Mirror Naming & Artist Folder Browsing:** Defaults to `ByArtist` so Emby's **Folders** view acts as a clean Artist browser while **Tags** holds source collections and formats (or switch to `PreserveSourceFolders` for raw disk directories), prefixing `.strm`/`.nfo` filenames with a unique per-track ID token so Emby never collapses multiple songs by the same artist into a single multi-version dropdown.
-- **High-Speed Parallel 27,000+ Song Scanning:** Parallelized SMB/NAS directory traversal and parallel `.strm`/`.nfo` mirror sync with cached directory creation, byte-length fast path, and Emby scan-time probing/thumbnailing completely disabled.
+## Features
+
+- **Universal Playback Across All Emby Clients:**
+  - **Progressive Live Fragmented MP4 Streaming:** Uncached CD+G tracks start playing in **~1–2 seconds** as soon as the first fragment is written while finishing into the shared LRU disk cache for **~8 ms instant replays**.
+  - **Visuals-Only Transcoding (`-c:a copy`):** Only the 300×216 CD+G lyric graphics are encoded (`600×432 @ 15 fps` exact 2× sharp pixel scale by default, `BelowNormal` CPU priority); original MP3/M4A/AAC audio is stream-copied directly with zero audio quality loss.
+  - **Native Video Passthrough:** All common karaoke video containers (`.mp4`, `.mkv`, `.mpg`, `.mpeg`, `.mpe`, `.m2v`, `.avi`, `.divx`, `.xvid`, `.webm`, `.ogv`, `.mov`, `.m4v`, `.3gp`, `.3g2`, `.wmv`, `.asf`, `.flv`, `.f4v`, `.ts`, `.m2ts`, `.mts`, `.vob`, `.rm`, `.rmvb`) bypass the plugin stream endpoint completely so Emby plays them directly from disk.
+  - **Zero External FFmpeg Required:** Uses Emby's own bundled FFmpeg (including automatic Linux `/opt/emby-server/bin/emby-ffmpeg` detection) and ships a built-in pure-C# Red Book **CD+G decoder (`CdgDecoder`)** as an automatic fallback if FFmpeg lacks the `cdg` demuxer.
+- **Built for Large Multi-User Servers (27,000+ Tracks / 60–70+ Users):**
+  - **8-Thread Parallel Scanning & Mirror Sync:** Fast parallel NAS/NFS/SMB directory traversal and `.strm`/`.nfo` generation with byte-length fast-path comparison.
+  - **Dedicated `Home Videos` Library Isolation:** Keeps Movies, TV Shows, Music (including Music Artists), and Audiobooks 100% clutter-free. Filtering global search by **Videos** isolates karaoke tracks in one click.
+  - **Automatic "Continue Watching" Suppression:** Automatically clears playback progress and sets `HideFromResume` on karaoke items for all users so half-sung karaoke tracks never clutter the Emby home screen.
+  - **Anti-Collapse Naming:** Prefixes mirror `.strm`/`.nfo` files with a unique track ID so Emby's multi-version movie grouping never collapses multiple songs by the same artist into one item.
+  - **CD+G Vendor Artwork Cards & Studio Metadata:** Detects the CD+G manufacturer (Sound Choice, Sunfly, Karaoke Version, Zoom, Chartbuster, Legends, Top Hits Monthly, Pop Hits Monthly, DK, Pioneer, Svensk/Norsk, etc.) from your folder structure and DiscID prefix, writes `<studio>` metadata, and links crisp color-coded 16:9 vendor thumbnail cards using zero-byte OS hardlinks (fully customizable with your own brand images).
+  - **Native `••• → Scan Library Files` Hook:** Clicking **Scan Library Files** on your Karaoke library in Emby automatically runs **Sync Karaoke Library** and refreshes only the Karaoke library.
+
+---
+
+## Archive Structure & Naming Conventions
+
+Your original karaoke archive is **never modified** (read-only access is sufficient). All metadata (DiscID, Artist, Song Title, Vendor) is extracted directly from filenames and folder names—no slow audio/video file probing during scans.
+
+### Supported File Formats
+1. **Zipped CD+G + Audio:** `.zip` containing one `.cdg` and one companion audio file (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.flac`).
+2. **Loose CD+G + Audio Pairs:** Matching `SongName.cdg` + `SongName.mp3` (case-insensitive) in the same directory.
+3. **Native Karaoke Videos:** `.mp4`, `.mkv`, `.mpg`, `.mpeg`, `.avi`, `.webm`, `.mov`, `.m4v`, `.wmv`, `.flv`, `.ts`, `.m2ts`, `.vob`, `.ogv`, `.3gp`, etc.
+4. Auxiliary files (`.kmh`, `.db`, `.txt`, `.nfo`, `.jpg`, `.rar`, unpaired `.mp3`) are ignored automatically.
+
+### Recommended File Naming Convention
+Use standard karaoke `DiscID - Artist - Title` naming (UTF-8 / Scandinavian characters like `ÆØÅ`, `ÄÖÅ` are fully supported):
+
+```text
+SC8501-01 - Queen - Bohemian Rhapsody.zip
+SF250-04 - Hollies, The - Long Cool Woman In A Black Dress.zip
+SFKK51-01_-_Pink_-_Raise_Your_Glass.zip
+CCHM - Green Day - Brain Stew - Jaded.zip
+SVENSKV1-02 - Gyllene Tider - Leva Livet.avi
+NORSKMPG-01 - Bjørn Eidsvåg - Skyfri Himmel.mpg
+```
+
+- `"Last, First"` artist names (e.g., `Hollies, The`, `Martin, Ricky`) are automatically normalized to `The Hollies`, `Ricky Martin` while preserving band commas (`Earth, Wind & Fire`, `Crosby, Stills, Nash & Young`).
+- Underscore separators (`_-_` / `_`) and multi-hyphen song titles are parsed automatically.
+
+### Recommended Folder Structure (Optional, Enhances Vendor Detection)
+The plugin scans recursively to any depth. If you organize under `Main/<Vendor>/<DiscID>/` (or `Main2/<Vendor>/...`), the vendor name is recognized automatically alongside DiscID prefixes:
+
+```text
+/media/CDG/
+├── Main/
+│   ├── Sound Choice/
+│   │   └── SC8501/
+│   │       └── SC8501-01 - Queen - Bohemian Rhapsody.zip
+│   ├── Sunfly/
+│   │   └── SF250/
+│   │       └── SF250-04 - ABBA - Dancing Queen.zip
+│   └── KaraokeVersion/
+│       └── KV1001/
+│           └── KV1001-01 - Adele - Hello.zip
+├── Skandinavisk/
+│   └── Svensk/
+│       ├── SVENSK01/
+│       └── VIDEO/
+└── Video/
+    └── VID01-01 - Baby Huey - Hard Times.mkv
+```
+
+---
+
+## Installation Guide
+
+### Step 1: Install the Plugin DLL
+Download (or build) the single self-contained **`Emby.Karaoke.dll`** and copy it into your Emby Server `plugins` folder:
+
+- **Linux (Debian/Ubuntu/Proxmox):**
+  ```bash
+  sudo cp Emby.Karaoke.dll /var/lib/emby/plugins/
+  sudo chown emby:emby /var/lib/emby/plugins/Emby.Karaoke.dll
+  sudo chmod 644 /var/lib/emby/plugins/Emby.Karaoke.dll
+  sudo systemctl restart emby-server
+  ```
+- **Windows:**
+  Copy `Emby.Karaoke.dll` into `%AppData%\Emby-Server\programdata\plugins\` (or `C:\ProgramData\Emby-Server\programdata\plugins\`), then restart Emby Server.
+- **Docker / Unraid / Synology:**
+  Copy `Emby.Karaoke.dll` into `<emby-config-volume>/plugins/`, ensure matching `PUID:PGID` ownership, and restart the container.
+
+### Step 2: Configure the Plugin
+Open **Emby Dashboard → Plugins → Emby Karaoke** (verify the loaded version number at the top):
+
+1. **Karaoke Archive Folder:** Point to your karaoke root folder (e.g., `/media/CDG` on Linux or `M:\CDG` on Windows). *Tip: test on a small 50–100 song subfolder first to verify playback before pointing to a 27,000+ track root.*
+2. **Mirror Library Folder (Optional):** Leave blank to automatically use `<EmbyPluginData>/Emby.Karaoke/Library`. This lightweight folder holds `.strm`, `.nfo`, and hardlinked vendor artwork files so your original archive stays untouched.
+3. **Emby Library Name:** `Karaoke` (default).
+4. **Auto-Create 'Home Videos' Library:** Keep **checked** so the plugin creates the Karaoke library with optimal scan settings automatically.
+5. **Public / Server Stream Base URL (IMPORTANT for Remote WAN Users):**
+   - For **LAN-only** servers, leave blank (auto-detects your server's LAN URL).
+   - For **remote WAN / multi-user servers**, enter your public Emby base URL (e.g., `https://emby.yourdomain.com`) **before** scanning your full archive so `.strm` links play seamlessly both inside and outside your network.
+6. **Library Folder Layout:**
+   - `ByArtist` *(recommended default)* — Emby's **Folders** tab acts as an Artist browser, while **Tags** holds source collections & formats (`Karaoke`, `CDG`, `Karaoke Video`).
+   - `PreserveSourceFolders` — Emby's **Folders** tab mirrors your exact disk directory tree.
+   - `ByCategoryAndArtist` — Top-level collection folder → Artist folders.
+7. **Hide Karaoke from 'Continue Watching':** Keep **checked** (global for all users).
+8. **Generate CD+G Vendor Artwork Cards:** Keep **checked** for instant zero-byte-overhead vendor thumbnails (`Sound Choice`, `Sunfly`, `Karaoke Version`, `Zoom`, etc.) and `<studio>` metadata.
+9. **Performance / Encoding Settings (Advanced):**
+   - **Max Cache Size (MB):** Default `10240` MB (10 GB ≈ 2,000 cached songs at 0% CPU on replay).
+   - **Max Concurrent FFmpeg Encodes:** Default `2` (raise to `4` on high-core servers).
+   - **Max CPU Threads per Encode:** Default `8` (configurable `1`–`32`; always runs at `BelowNormal` priority).
+   - **CDG Video Width / Height / Frame Rate:** Default `600×432 @ 15 fps` (exact 2× crisp nearest-neighbor pixel scale of native 300×216 CD+G). You can raise Frame Rate to `25`–`30` if desired.
+   - **Prefer Hardware GPU Encoding (NVENC):** Default **off** (recommended for stability, especially on older NVIDIA 470.x drivers; progressive CPU x264 starts in ~1–2s).
+   - **FFmpeg Executable Override:** Leave **blank** to use Emby's bundled FFmpeg automatically.
+10. Click **Save**.
+
+### Step 3: Run the Initial Library Sync
+1. Open **Dashboard → Scheduled Tasks → Karaoke → Sync Karaoke Library** and click **Play**.
+   - Once the Karaoke library exists, you can also simply click **`••• → Scan Library Files`** directly on the Karaoke library card in Emby to trigger an archive sync automatically!
+2. Wait for sync to finish (on 27,000+ tracks, plugin sync takes only seconds; Emby's one-time initial database import takes ~1–3 minutes, while future incremental scans take seconds).
+
+---
+
+## Emby Media Library Configuration Checklist
+
+When **Auto-Create 'Home Videos' Library** is enabled, the plugin configures the Karaoke library automatically with these optimal settings. If you create or edit the library manually (**Dashboard → Libraries → Karaoke**), make sure these settings are applied so large archives stay blazingly fast:
+
+| Setting | Recommended Value | Why |
+|---|---|---|
+| **Content Type** | **Home videos & photos** | Isolates karaoke completely from Movies, TV Shows, Music, Music Artists, and Audiobooks. |
+| **Folder Path** | Plugin's Mirror Folder (e.g. `/var/lib/emby/plugins/Emby.Karaoke/Library`) | **Do NOT point the Emby library directly at your raw `/media/CDG` `.zip` archive**—Emby scans the `.strm`/`.nfo` mirror generated by the plugin. |
+| **Enable Photos** | **Off** | Prevents Emby from indexing artwork `.png` files as standalone photos. |
+| **Real-time monitoring** | **Off** | Avoids inotify watch exhaustion across thousands of folders; sync refreshes the library directly. |
+| **Metadata / Image Fetchers (Screen Grabber, etc.)** | **All Off** | Stops Emby from probing `.strm` URLs or running Screen Grabber over 27,000 tracks during scans. Local `.nfo` and vendor `.png` files still load automatically. |
+| **Video Preview Thumbnails / Chapter Images** | **Never / Off** | Eliminates redundant FFmpeg extraction during library scans. |
+| **Marker Detection (Intro/Credit)** | **Off** | Not applicable to karaoke tracks. |
+| **Save artwork / NFO into media folders** | **Off** | Keeps Emby from overwriting plugin-managed `.nfo` files. |
+| **User Access (**Dashboard → Users → [User] → Access**)** | Enable **Karaoke** | Grants users access on their existing normal login—no separate Karaoke account needed. |
+| **Hide "Latest Karaoke" on Home Screen *(Optional)*** | Per-user: **User Settings → Home Screen → Karaoke** → uncheck *Display in secondary home screen sections* | Optional if you want to hide the "Latest Karaoke" row on a profile. (**Continue Watching** is already hidden globally for all users by the plugin.) |
+
+### How Searching Works for Users
+- Users keep their **single normal Emby login**.
+- Searching globally from the sidebar and clicking the **Movies**, **TV Shows**, **Music**, or **Audiobooks** tabs returns **zero karaoke clutter**.
+- Clicking the **Videos** search filter tab filters directly to karaoke tracks (assuming no other large Home Videos library is enabled).
+- Inside the **Karaoke** library: **Videos** lists all songs A–Z (`Artist - Title`), **Folders** browses by **Artist** (`ByArtist` layout), and **Tags** filters by format (`CDG`, `Karaoke Video`) and archive collection.
+
+---
+
+## Customizing Vendor Artwork
+
+By default, the plugin generates sleek color-coded 16:9 PNG cards in `<EmbyPluginData>/Emby.Karaoke/Artwork/` (e.g., `/var/lib/emby/plugins/Emby.Karaoke/Artwork/`) and hardlinks them into the mirror library:
+- `sound-choice.png`, `sunfly.png`, `sunfly-gold.png`, `karaoke-version.png`, `zoom.png`, `chartbuster.png`, `legends.png`, `top-hits-monthly.png`, `pop-hits-monthly.png`, `svensk-karaoke.png`, `norsk-karaoke.png`, `karaoke-video.png`, `artist-folder.png`, etc.
+- **To use your own custom logo/banner for any vendor:** Simply replace `<vendor-key>.png` (or place `<vendor-key>.jpg`) in the `Artwork/` folder and re-run **Sync Karaoke Library**—the plugin never overwrites existing files in `Artwork/`.
+
+---
+
+## Diagnostics & Troubleshooting
+
+- **Status Endpoint (Admin-only):** Visit `http://<emby-server>:8096/emby/Karaoke/Status` while signed in as an Emby Administrator to view indexed track counts, resolved FFmpeg path, CD+G decode mode (`ffmpeg-native` vs `builtin-csharp-decoder`), and transcode execution count.
+- **Remote playback fails over WAN:** Make sure **Public / Server Stream Base URL** is set to your external Emby HTTPS URL (e.g., `https://emby.yourdomain.com`) and re-run **Sync Karaoke Library** so `.strm` files use the public URL instead of the server's LAN IP.
+- **Logs:** Filter Emby's server log (`/var/lib/emby/logs/embyserver.txt`) for `[Karaoke]` to inspect scan timings (`Scan`, `Index`, `Mirror`) and progressive stream startup times.
+
+---
 
 ## Build & Test from Source
 
-Requires the .NET SDK (`.NET 8` / `.NET 9` SDK; plugin targets `netstandard2.0`):
+Requires the .NET SDK (`.NET 8` / `.NET 9` SDK; plugin assembly targets `netstandard2.0`):
 
 ```powershell
 dotnet build Emby.Karaoke.sln -c Release
 dotnet test Emby.Karaoke.sln -c Release --no-build
 ```
 
-The single drop-in plugin assembly is produced at:
+The single drop-in plugin DLL is compiled to:
 
 ```text
 src/Emby.Karaoke/bin/Release/netstandard2.0/Emby.Karaoke.dll
 ```
 
-## Install & Setup
-
-1. Copy `Emby.Karaoke.dll` into your Emby Server `plugins` folder (Linux: `/var/lib/emby/plugins/`, Windows: `%AppData%\Emby-Server\programdata\plugins\`), ensure `emby:emby` ownership on Linux, and **restart Emby Server**.
-2. Open **Emby Dashboard → Plugins → Emby Karaoke**:
-   - Set **Karaoke Archive Folder** (start with a small subfolder first to test before indexing a full archive).
-   - Leave **FFmpeg Executable Override** blank to use Emby's bundled FFmpeg automatically.
-   - Leave **Public / Server Stream Base URL** blank for local LAN testing; set your public Emby HTTPS domain (e.g., `https://emby.yourdomain.com`) before rolling out to remote WAN users.
-   - Click **Save**.
-3. Open **Dashboard → Scheduled Tasks → Karaoke → Sync Karaoke Library** and click **Play**.
-4. In **Dashboard → Libraries → Karaoke**, turn off *Display in Latest Media* (recommended for large archives so new tracks don't flood users' Home Screens).
-5. Check plugin status anytime while signed in as Admin at `/emby/Karaoke/Status`.
-
-See [CHANGELOG.md](CHANGELOG.md) for version history.
+See [CHANGELOG.md](CHANGELOG.md) for the full release history.

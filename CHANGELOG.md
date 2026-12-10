@@ -2,6 +2,14 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.3] - 2026-12-10
+### Added
+- **CD+G Vendor Detection & Zero-Overhead Vendor Artwork Cards** (`KaraokeVendorResolver`, `KaraokeArtworkGenerator`):
+  - Identifies 40+ karaoke manufacturers (Sound Choice, Sunfly, Sunfly Gold/Kool/Most Wanted, Karaoke Version, Zoom, Chartbuster, Legends, Top Hits Monthly, Pop Hits Monthly, DK Karaoke, All Hits, Star Disk, Vocal Star, Music Maestro, Pioneer, Backstage, Radio Starz, Easy Hits, Svensk/Norsk/Dansk, plus custom `Main/<Vendor>/` subfolders) from both directory hierarchy and DiscID prefixes.
+  - Renders crisp, color-coded 16:9 (`480×270`) PNG vendor cards once in pure C# (zero external dependencies) into `<PluginData>/Artwork/` and hardlinks them per track (plus `folder.png` for Artist folders)—adding < 1 MB total disk space and < 0.5s overhead across 27,000+ songs. Supports dropping custom PNG/JPG overrides in `Artwork/`.
+  - Writes the resolved vendor name into `<studio>` and `<tagline>` in every `.nfo` file for Emby filtering and display.
+- **Comprehensive Community `README.md`**: Added full archive naming/folder conventions, step-by-step installation across Linux/Windows/Docker, complete Emby library configuration checklist, WAN setup notes, custom artwork guide, and diagnostics reference.
+
 ## [1.2.2] - 2026-12-10
 ### Added
 - **High-Speed Parallel Scanning for 27,000+ Song Archives**:

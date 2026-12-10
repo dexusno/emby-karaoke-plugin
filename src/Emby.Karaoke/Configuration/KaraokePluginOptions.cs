@@ -8,7 +8,7 @@ namespace Emby.Karaoke.Configuration
     public sealed class KaraokePluginOptions : EditableOptionsBase
     {
         public static string PluginVersionString =>
-            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.2.0";
+            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.3.0";
 
         public override string EditorTitle => $"Emby Karaoke Settings (v{PluginVersionString})";
 
@@ -62,6 +62,10 @@ namespace Emby.Karaoke.Configuration
         [DisplayName("Hide Karaoke from 'Continue Watching'")]
         [Description("Automatically clears resume progress and hides karaoke tracks from Emby's home screen 'Continue Watching' row for all users.")]
         public bool HideFromContinueWatching { get; set; } = true;
+
+        [DisplayName("Generate CD+G Vendor Artwork Cards")]
+        [Description("Creates color-coded 16:9 vendor thumbnail cards (Sound Choice, Sunfly, Karaoke Version, Zoom, Chartbuster, etc.) once and hardlinks them to every track with zero extra disk overhead. You can override any vendor card by placing a custom PNG/JPG in the plugin's Artwork folder.")]
+        public bool GenerateVendorArtwork { get; set; } = true;
 
         [DisplayName("Index Karaoke Artists as Emby 'People' (Optional)")]
         [Description("Writes parsed artists as <actor> metadata so artists appear in Emby's People search results and clickable links. Note: this also adds karaoke artists alongside movie/TV actors in global People search.")]

@@ -9,5 +9,7 @@ namespace Emby.Karaoke.Core.Library
         public bool IncludeKaraokeLabelInTitle { get; set; } = false;
         public bool IndexArtistsAsPeople { get; set; } = false;
         public bool WriteNfoFiles { get; set; } = true;
+        public bool GenerateVendorArtwork { get; set; } = false;
+        public string ArtworkDirectory { get; set; } = string.Empty;
     }
 }

@@ -182,7 +182,7 @@ namespace Emby.Karaoke.Core.Scanning
                         string category = GetTopLevelCategory(relativePath);
                         ParsedKaraokeName parsed = KaraokeFilenameParser.Parse(filePath, options.NormalizeLastNameFirst);
 
-                        tracksBag.Add(new KaraokeTrack
+                        var track = new KaraokeTrack
                         {
                             TrackId = ComputeTrackId(relativePath),
                             DiscId = parsed.DiscId,
@@ -196,7 +196,10 @@ namespace Emby.Karaoke.Core.Scanning
                             MediaKind = mediaKind.Value,
                             FileSizeBytes = length,
                             LastWriteUtcTicks = lastWriteTicks
-                        });
+                        };
+
+                        track.Vendor = KaraokeVendorResolver.Resolve(track).DisplayName;
+                        tracksBag.Add(track);
                     }
                 }
 

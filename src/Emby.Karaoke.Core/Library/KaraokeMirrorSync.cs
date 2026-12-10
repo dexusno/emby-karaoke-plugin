@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Emby.Karaoke.Core.Models;
+using Emby.Karaoke.Core.Parsing;
 using Emby.Karaoke.Core.Security;
 
 namespace Emby.Karaoke.Core.Library
@@ -48,15 +49,29 @@ namespace Emby.Karaoke.Core.Library
             var expectedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var usedBasePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var distinctFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var workItems = new List<(KaraokeTrack Track, string StrmPath, string NfoPath)>(tracks.Count);
+            var workItems = new List<(KaraokeTrack Track, KaraokeVendorInfo Vendor, string BasePath, string StrmPath, string NfoPath)>(tracks.Count);
+
+            string artworkDir = string.Empty;
+            string artistFolderAsset = string.Empty;
+            var vendorAssetMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            if (options.GenerateVendorArtwork)
+            {
+                artworkDir = !string.IsNullOrWhiteSpace(options.ArtworkDirectory)
+                    ? Path.GetFullPath(options.ArtworkDirectory)
+                    : Path.Combine(Path.GetDirectoryName(mirrorRoot) ?? mirrorRoot, "Artwork");
+                Directory.CreateDirectory(artworkDir);
+                artistFolderAsset = KaraokeArtworkGenerator.EnsureArtistFolderCardFile(artworkDir);
+            }
 
             int total = tracks.Count;
 
-            // Phase 1: deterministically compute all target paths & distinct directories (in memory, instant)
+            // Phase 1: deterministically compute all target paths, distinct directories, and unique vendor artwork assets
             for (int i = 0; i < total; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 KaraokeTrack track = tracks[i];
+                KaraokeVendorInfo vendor = KaraokeVendorResolver.Resolve(track);
 
                 string folderPath = BuildTargetFolder(mirrorRoot, track, options.LayoutMode);
                 distinctFolders.Add(folderPath);
@@ -80,7 +95,31 @@ namespace Emby.Karaoke.Core.Library
                     expectedFiles.Add(nfoPath);
                 }
 
-                workItems.Add((track, strmPath, nfoPath));
+                if (options.GenerateVendorArtwork)
+                {
+                    if (!vendorAssetMap.TryGetValue(vendor.Key, out string assetPath))
+                    {
+                        assetPath = KaraokeArtworkGenerator.EnsureVendorCardFile(artworkDir, vendor);
+                        vendorAssetMap[vendor.Key] = assetPath;
+                    }
+
+                    string imgExt = Path.GetExtension(assetPath);
+                    expectedFiles.Add(basePath + imgExt);
+                }
+
+                workItems.Add((track, vendor, basePath, strmPath, nfoPath));
+            }
+
+            if (options.GenerateVendorArtwork && !string.IsNullOrEmpty(artistFolderAsset))
+            {
+                string folderImgExt = Path.GetExtension(artistFolderAsset);
+                foreach (string folder in distinctFolders)
+                {
+                    if (!string.Equals(folder, mirrorRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        expectedFiles.Add(Path.Combine(folder, "folder" + folderImgExt));
+                    }
+                }
             }
 
             var parallelOptions = new ParallelOptions
@@ -89,14 +128,22 @@ namespace Emby.Karaoke.Core.Library
                 CancellationToken = cancellationToken
             };
 
-            // Phase 2: ensure all target folders exist BEFORE writing files in parallel (zero directory race)
+            // Phase 2: ensure all target folders exist (and link folder artwork) BEFORE writing files in parallel
             Parallel.ForEach(distinctFolders, parallelOptions, folder =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Directory.CreateDirectory(folder);
+
+                if (options.GenerateVendorArtwork &&
+                    !string.IsNullOrEmpty(artistFolderAsset) &&
+                    !string.Equals(folder, mirrorRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    string folderImgPath = Path.Combine(folder, "folder" + Path.GetExtension(artistFolderAsset));
+                    KaraokeArtworkGenerator.EnsureLinkedArtwork(artistFolderAsset, folderImgPath);
+                }
             });
 
-            // Phase 3: write/verify .strm and .nfo files in parallel with byte-length fast path
+            // Phase 3: write/verify .strm, .nfo, and hardlinked vendor artwork in parallel with byte-length fast path
             int written = 0;
             int unchanged = 0;
             int processed = 0;
@@ -117,8 +164,21 @@ namespace Emby.Karaoke.Core.Library
 
                 if (options.WriteNfoFiles)
                 {
-                    string nfoContent = BuildNfoContent(item.Track, options.IncludeKaraokeLabelInTitle, options.IndexArtistsAsPeople);
+                    string nfoContent = BuildNfoContent(item.Track, options.IncludeKaraokeLabelInTitle, options.IndexArtistsAsPeople, item.Vendor);
                     if (WriteIfChanged(item.NfoPath, nfoContent))
+                    {
+                        Interlocked.Increment(ref written);
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref unchanged);
+                    }
+                }
+
+                if (options.GenerateVendorArtwork && vendorAssetMap.TryGetValue(item.Vendor.Key, out string assetPath))
+                {
+                    string trackImgPath = item.BasePath + Path.GetExtension(assetPath);
+                    if (KaraokeArtworkGenerator.EnsureLinkedArtwork(assetPath, trackImgPath))
                     {
                         Interlocked.Increment(ref written);
                     }
@@ -158,8 +218,10 @@ namespace Emby.Karaoke.Core.Library
             return $"{normalizedBase}/emby/Karaoke/Stream/{track.TrackId}.mp4{query}";
         }
 
-        public static string BuildNfoContent(KaraokeTrack track, bool includeKaraokeLabelInTitle, bool indexArtistsAsPeople = false)
+        public static string BuildNfoContent(KaraokeTrack track, bool includeKaraokeLabelInTitle, bool indexArtistsAsPeople = false, KaraokeVendorInfo vendor = null)
         {
+            vendor ??= KaraokeVendorResolver.Resolve(track);
+
             string displayTitle = $"{track.Artist} - {track.Title}";
             if (includeKaraokeLabelInTitle)
             {
@@ -172,6 +234,7 @@ namespace Emby.Karaoke.Core.Library
             var plotParts = new List<string>
             {
                 $"Karaoke ({formatLabel})",
+                $"Vendor: {vendor.DisplayName}",
                 $"Artist: {track.Artist}",
                 $"Song: {track.Title}"
             };
@@ -186,12 +249,17 @@ namespace Emby.Karaoke.Core.Library
                 plotParts.Add($"Collection: {track.Category}");
             }
 
+            string tagline = string.IsNullOrWhiteSpace(track.DiscId)
+                ? vendor.DisplayName
+                : $"{vendor.DisplayName} — {track.DiscId}";
+
             var root = new XElement("movie",
                 new XElement("title", displayTitle),
                 new XElement("sorttitle", displayTitle),
                 new XElement("artist", track.Artist),
+                new XElement("studio", vendor.DisplayName),
                 new XElement("plot", string.Join(" | ", plotParts)),
-                new XElement("tagline", string.IsNullOrWhiteSpace(track.DiscId) ? track.Artist : $"{track.Artist} — {track.DiscId}"),
+                new XElement("tagline", tagline),
                 new XElement("genre", "Karaoke"),
                 new XElement("tag", "Karaoke"),
                 new XElement("tag", formatTag));
@@ -363,7 +431,9 @@ namespace Emby.Karaoke.Core.Library
 
                 string ext = Path.GetExtension(file);
                 if (!ext.Equals(".strm", StringComparison.OrdinalIgnoreCase) &&
-                    !ext.Equals(".nfo", StringComparison.OrdinalIgnoreCase))
+                    !ext.Equals(".nfo", StringComparison.OrdinalIgnoreCase) &&
+                    !ext.Equals(".png", StringComparison.OrdinalIgnoreCase) &&
+                    !ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
