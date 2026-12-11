@@ -101,25 +101,20 @@ namespace Emby.Karaoke.Services
                 return _httpResultFactory.GetResult(Request, ReadOnlyMemory<byte>.Empty, "video/mp4", null);
             }
 
-            KaraokeStreamHandle handle = await runtime.GetTranscodeManager()
-                .OpenStreamOrCacheAsync(track, CancellationToken.None)
+            string mp4Path = await runtime.GetTranscodeManager()
+                .GetOrTranscodeMp4Async(track, CancellationToken.None)
                 .ConfigureAwait(false);
 
-            if (handle.IsCachedFile)
+            var fileOptions = new StaticFileResultOptions
             {
-                var fileOptions = new StaticFileResultOptions
-                {
-                    Path = handle.CachedFilePath,
-                    ContentType = "video/mp4",
-                    SupportsRangeRequests = true,
-                    FileShare = FileShareMode.Read,
-                    IsHeadRequest = false
-                };
+                Path = mp4Path,
+                ContentType = "video/mp4",
+                SupportsRangeRequests = true,
+                FileShare = FileShareMode.Read,
+                IsHeadRequest = false
+            };
 
-                return await _httpResultFactory.GetStaticFileResult(Request, fileOptions).ConfigureAwait(false);
-            }
-
-            return _httpResultFactory.GetResult(Request, handle.ProgressiveStream, "video/mp4", null);
+            return await _httpResultFactory.GetStaticFileResult(Request, fileOptions).ConfigureAwait(false);
         }
     }
 }

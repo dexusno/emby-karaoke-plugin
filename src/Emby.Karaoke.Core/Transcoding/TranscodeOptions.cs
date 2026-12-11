@@ -26,7 +26,7 @@ namespace Emby.Karaoke.Core.Transcoding
         {
             string raw = string.Format(
                 CultureInfo.InvariantCulture,
-                "v2_acopy_{0}x{1}@{2}_{3}_crf{4}_a{5}_off{6:0.###}",
+                "v3_seek_acopy_{0}x{1}@{2}_{3}_crf{4}_a{5}_off{6:0.###}",
                 OutputWidth,
                 OutputHeight,
                 FrameRate,

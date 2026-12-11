@@ -651,6 +651,11 @@ namespace Emby.Karaoke.Core.Transcoding
                 // Keyframe every 1s so fragmented MP4 writes the first playable fragment immediately (<0.5s)
                 sb.AppendFormat(CultureInfo.InvariantCulture, "-g {0} ", fps);
             }
+            else
+            {
+                // Keyframe every 2s so TV remote Fast-Forward, Rewind, and timeline scrubbing snap instantaneously
+                sb.AppendFormat(CultureInfo.InvariantCulture, "-g {0} -keyint_min {1} ", fps * 2, fps);
+            }
 
             if (useNvenc)
             {

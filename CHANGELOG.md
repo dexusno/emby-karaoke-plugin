@@ -2,6 +2,13 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.9] - 2026-12-11
+### Fixed
+- **Full Smart TV Fast-Forward, Rewind & Timeline Seeking for CD+G Tracks (`KaraokeStreamService`, `KaraokeTranscodeManager`, `TranscodeOptions`)**:
+  - Previously, first-play CD+G streams used an unseekable `empty_moov` fragmented MP4 progressive stream without `Content-Length` or `Accept-Ranges: bytes` (and promoted that same `empty_moov` file into the LRU cache), causing Emby TV clients to treat karaoke songs as live non-seekable streams with Fast-Forward and Rewind disabled.
+  - Switched `/emby/Karaoke/Stream/{TrackId}.mp4` to generate and serve complete `+faststart` seekable MP4 files via Emby's static Range-enabled file handler (`SupportsRangeRequests = true`, exact `Content-Length`, `Accept-Ranges: bytes`, HTTP `206 Partial Content`, full `moov` duration & seek table) with 2-second keyframe spacing (`-g {fps*2} -keyint_min {fps}`) so TV remote Fast-Forward, Rewind, and scrubbing work cleanly on first play and every replay.
+  - Bumped the transcode cache profile fingerprint (`v3_seek_acopy`) so any previously cached unseekable `empty_moov` MP4s are automatically replaced with seekable `+faststart` MP4s.
+
 ## [1.2.8] - 2026-12-10
 ### Added
 - **Expanded Worldwide CD+G Manufacturer Prefix & Brand Catalog (`KaraokeVendorResolver`)**:

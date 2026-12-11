@@ -44,6 +44,7 @@ namespace Emby.Karaoke.Tests
                 Assert.Contains("scale=1280:720:flags=neighbor", args);
                 Assert.Contains("-c:a copy", args);
                 Assert.DoesNotContain("-c:a aac", args);
+                Assert.Contains("-g 60 -keyint_min 30 ", args);
                 Assert.Contains("-movflags +faststart", args);
 
                 string wavArgs = KaraokeTranscodeManager.BuildFfmpegArguments("in.cdg", "in.wav", "out.mp4", opts, useNvenc: false, fragmentedLive: true);
