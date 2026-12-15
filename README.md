@@ -438,3 +438,4 @@ This is an independent, community-developed third-party plugin provided **"as is
 
 - **Maintenance & Updates:** Future updates will primarily be limited to **Emby compatibility updates and bug fixes**, as we consider the feature set complete with everything practical while maintaining full compatibility across all standard Emby clients.
 - **No Media Included:** This plugin does not include, host, or provide any karaoke songs or media — it only indexes and plays your own local karaoke files.
+- **License:** Released under the [MIT License](LICENSE).
