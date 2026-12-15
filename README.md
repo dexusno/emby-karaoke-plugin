@@ -429,3 +429,12 @@ src/Emby.Karaoke/bin/Release/netstandard2.0/Emby.Karaoke.dll
 ```
 
 See [CHANGELOG.md](CHANGELOG.md) for the complete version history.
+
+---
+
+## Disclaimer & Maintenance Scope
+
+This is an independent, community-developed third-party plugin provided **"as is"**, without warranty of any kind, express or implied. **Use at your own risk.** Neither the author nor contributors can be held liable for any server issues, playback problems, library changes, or data loss resulting from installing or using this plugin. As with any third-party Emby plugin, always back up your Emby configuration and database first, and test with a small sample folder before scanning a large archive.
+
+- **Maintenance & Updates:** Future updates will primarily be limited to **Emby compatibility updates and bug fixes**, as we consider the feature set complete with everything practical while maintaining full compatibility across all standard Emby clients.
+- **No Media Included:** This plugin does not include, host, or provide any karaoke songs or media — it only indexes and plays your own local karaoke files.
