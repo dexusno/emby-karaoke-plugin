@@ -15,7 +15,11 @@ namespace Emby.Karaoke.Core.Scanning
 {
     public sealed class KaraokeScanOptions
     {
+        public FilenameNamingConvention NamingConvention { get; set; } = FilenameNamingConvention.AutoDetect;
+        public string CustomNamingPattern { get; set; } = string.Empty;
         public bool NormalizeLastNameFirst { get; set; } = true;
+        public bool ReplaceUnderscoresWithSpaces { get; set; } = false;
+        public bool FallbackToAutoDetect { get; set; } = true;
         public bool ValidateZipArchivesOnScan { get; set; } = false;
         public bool IncludeVideos { get; set; } = true;
         public bool IncludeZipCdg { get; set; } = true;
@@ -63,6 +67,25 @@ namespace Emby.Karaoke.Core.Scanning
 
             string normalizedRoot = Path.GetFullPath(rootPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             int maxParallel = Math.Max(1, Math.Min(16, options.MaxParallelism));
+
+            var parseOptions = new KaraokeFilenameParseOptions
+            {
+                Convention = options.NamingConvention,
+                CustomPattern = options.CustomNamingPattern ?? string.Empty,
+                NormalizeLastNameFirst = options.NormalizeLastNameFirst,
+                ReplaceUnderscoresWithSpaces = options.ReplaceUnderscoresWithSpaces,
+                FallbackToAutoDetect = options.FallbackToAutoDetect
+            };
+
+            if (parseOptions.Convention == FilenameNamingConvention.CustomTemplate)
+            {
+                string patternError = KaraokeFilenameParser.ValidateCustomPattern(parseOptions.CustomPattern);
+                if (!string.IsNullOrEmpty(patternError))
+                {
+                    logWarning?.Invoke($"Custom naming pattern is invalid ({patternError}); falling back to Auto-Detect.");
+                    parseOptions.Convention = FilenameNamingConvention.AutoDetect;
+                }
+            }
 
             // Discover all directories in parallel batches to hide SMB/NAS network round-trip latency
             List<DirectoryInfo> directories = EnumerateDirectoriesParallel(normalizedRoot, maxParallel, cancellationToken);
@@ -184,7 +207,7 @@ namespace Emby.Karaoke.Core.Scanning
                             string filePath = info.FullName;
                             string relativePath = GetRelativePath(normalizedRoot, filePath);
                             string category = GetTopLevelCategory(relativePath);
-                            ParsedKaraokeName parsed = KaraokeFilenameParser.Parse(filePath, options.NormalizeLastNameFirst);
+                            ParsedKaraokeName parsed = KaraokeFilenameParser.Parse(filePath, parseOptions);
 
                             var track = new KaraokeTrack
                             {

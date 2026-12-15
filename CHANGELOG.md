@@ -2,6 +2,13 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.11] - 2026-12-15
+### Added
+- **Configurable Filename Naming Conventions & Custom Pattern Templates (`FilenameNamingConvention`, `KaraokeFilenameParser`, `KaraokePluginOptions`)**:
+  - Added a **Filename Naming Convention** dropdown in Plugin Settings with 10 ready-to-use modes so archives with any naming scheme work out of the box: `AutoDetect` (default, now also recognizing trailing `Artist - Title - DiscId` and `Artist - Title [DiscId]`/`(DiscId)`), `DiscArtistTitle`, `ArtistTitleDisc`, `ArtistTitle`, `TitleArtist`, `TitleArtistDisc`, `DiscTitleArtist`, `ArtistTitleBracketDisc`, `FolderArtistTitle`, and `CustomTemplate`.
+  - Added a **Custom Naming Pattern** token template engine supporting `{Artist}`, `{Title}`, `{DiscId}`, `{Track}`, `{Ignore}`, and `{Folder}` (including folder paths like `{Artist}/{Title}` and custom separators like `{DiscId}_{Artist}_{Title}` or `{Title} by {Artist}`), with safe regex timeout protection and validation.
+  - Added **Replace Underscores with Spaces in Artist & Title** (preserving DiscIDs) and **Fallback to Auto-Detect on Unmatched Filenames** toggles.
+
 ## [1.2.10] - 2026-12-15
 ### Performance
 - **10x–20x Faster Seekable CD+G Cold-Start Encoding (`CdgDecoder`, `KaraokeTranscodeManager`)**:

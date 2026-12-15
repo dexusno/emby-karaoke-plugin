@@ -50,5 +50,130 @@ namespace Emby.Karaoke.Tests
             Assert.Equal("Martin, Ricky", parsed.Artist);
             Assert.Equal("Martin, Ricky", parsed.RawArtist);
         }
+
+        [Theory]
+        [InlineData("Queen - Bohemian Rhapsody - SC8123-05.zip", "SC8123-05", "Queen", "Bohemian Rhapsody")]
+        [InlineData("Green Day - Brain Stew - Jaded - SC8123-05.zip", "SC8123-05", "Green Day", "Brain Stew - Jaded")]
+        [InlineData("Queen - Bohemian Rhapsody [SC8123-05].zip", "SC8123-05", "Queen", "Bohemian Rhapsody")]
+        [InlineData("Queen - Bohemian Rhapsody (KV1234).mp4", "KV1234", "Queen", "Bohemian Rhapsody")]
+        public void Parse_AutoDetect_HandlesTrailingDiscIdVariants(
+            string fileName,
+            string expectedDiscId,
+            string expectedArtist,
+            string expectedTitle)
+        {
+            var parsed = KaraokeFilenameParser.Parse(fileName);
+            Assert.Equal(expectedDiscId, parsed.DiscId);
+            Assert.Equal(expectedArtist, parsed.Artist);
+            Assert.Equal(expectedTitle, parsed.Title);
+        }
+
+        [Theory]
+        [InlineData(FilenameNamingConvention.DiscArtistTitle, "SC8123-05 - Queen - Bohemian Rhapsody.zip", "SC8123-05", "Queen", "Bohemian Rhapsody")]
+        [InlineData(FilenameNamingConvention.ArtistTitleDisc, "Green Day - Brain Stew - Jaded - SC8123-05.zip", "SC8123-05", "Green Day", "Brain Stew - Jaded")]
+        [InlineData(FilenameNamingConvention.ArtistTitle, "Blink-182 - All The Small Things.mp4", "", "Blink-182", "All The Small Things")]
+        [InlineData(FilenameNamingConvention.TitleArtist, "Bohemian Rhapsody - Queen.zip", "", "Queen", "Bohemian Rhapsody")]
+        [InlineData(FilenameNamingConvention.TitleArtistDisc, "Bohemian Rhapsody - Queen - SC8123-05.zip", "SC8123-05", "Queen", "Bohemian Rhapsody")]
+        [InlineData(FilenameNamingConvention.DiscTitleArtist, "SC8123-05 - Bohemian Rhapsody - Queen.zip", "SC8123-05", "Queen", "Bohemian Rhapsody")]
+        [InlineData(FilenameNamingConvention.ArtistTitleBracketDisc, "Queen - Bohemian Rhapsody [Sound Choice 8123].zip", "Sound Choice 8123", "Queen", "Bohemian Rhapsody")]
+        [InlineData(FilenameNamingConvention.FolderArtistTitle, "/media/CDG/Hollies, The/SC8123-05 - Long Cool Woman.zip", "SC8123-05", "The Hollies", "Long Cool Woman")]
+        [InlineData(FilenameNamingConvention.FolderArtistTitle, @"M:\CDG\Queen\Bohemian Rhapsody.mp4", "", "Queen", "Bohemian Rhapsody")]
+        public void Parse_AllBuiltInPresets_ExtractExpectedFields(
+            FilenameNamingConvention convention,
+            string input,
+            string expectedDiscId,
+            string expectedArtist,
+            string expectedTitle)
+        {
+            var parsed = KaraokeFilenameParser.Parse(input, new KaraokeFilenameParseOptions
+            {
+                Convention = convention,
+                NormalizeLastNameFirst = true
+            });
+
+            Assert.Equal(expectedDiscId, parsed.DiscId);
+            Assert.Equal(expectedArtist, parsed.Artist);
+            Assert.Equal(expectedTitle, parsed.Title);
+        }
+
+        [Theory]
+        [InlineData("{Artist} - {Title} ({DiscId})", "Blink-182 - All The Small Things (SC8123-05).zip", "SC8123-05", "Blink-182", "All The Small Things")]
+        [InlineData("{DiscId}_{Artist}_{Title}", "SF001-05_Queen_Bohemian Rhapsody.zip", "SF001-05", "Queen", "Bohemian Rhapsody")]
+        [InlineData("{Track}. {Artist} - {Title}", "05. Queen - Bohemian Rhapsody.mp4", "", "Queen", "Bohemian Rhapsody")]
+        [InlineData("{DiscId} - {Track} - {Artist} - {Title}", "SC8123 - 05 - Queen - Bohemian Rhapsody.zip", "SC8123-05", "Queen", "Bohemian Rhapsody")]
+        [InlineData("{Title} by {Artist} [{Ignore}]", "Bohemian Rhapsody by Queen [Karaoke].flv", "", "Queen", "Bohemian Rhapsody")]
+        [InlineData("{Artist} - {Title} - {DiscId}", "Green Day - Brain Stew - Jaded - SC8123-05.zip", "SC8123-05", "Green Day", "Brain Stew - Jaded")]
+        [InlineData("{Artist}/{Title}", "/archive/Beatles, The/Hey Jude.zip", "", "The Beatles", "Hey Jude")]
+        [InlineData("{Folder}/{DiscId} - {Title}", @"M:\Karaoke\Queen\SC8123-05 - Somebody To Love.zip", "SC8123-05", "Queen", "Somebody To Love")]
+        public void Parse_CustomTemplates_HandleDiverseArchiveConventions(
+            string pattern,
+            string input,
+            string expectedDiscId,
+            string expectedArtist,
+            string expectedTitle)
+        {
+            Assert.Null(KaraokeFilenameParser.ValidateCustomPattern(pattern));
+
+            var parsed = KaraokeFilenameParser.Parse(input, new KaraokeFilenameParseOptions
+            {
+                Convention = FilenameNamingConvention.CustomTemplate,
+                CustomPattern = pattern,
+                NormalizeLastNameFirst = true
+            });
+
+            Assert.Equal(expectedDiscId, parsed.DiscId);
+            Assert.Equal(expectedArtist, parsed.Artist);
+            Assert.Equal(expectedTitle, parsed.Title);
+        }
+
+        [Fact]
+        public void Parse_ReplaceUnderscores_CleansArtistAndTitleWhilePreservingDiscId()
+        {
+            var parsed = KaraokeFilenameParser.Parse(
+                "SF_001 - The_Beatles - Hey_Jude.zip",
+                new KaraokeFilenameParseOptions
+                {
+                    Convention = FilenameNamingConvention.DiscArtistTitle,
+                    ReplaceUnderscoresWithSpaces = true
+                });
+
+            Assert.Equal("SF_001", parsed.DiscId);
+            Assert.Equal("The Beatles", parsed.Artist);
+            Assert.Equal("Hey Jude", parsed.Title);
+        }
+
+        [Fact]
+        public void Parse_FallbackToAutoDetect_RespectsToggleOnUnmatchedCustomPattern()
+        {
+            string unmatched = "Queen - Bohemian Rhapsody.zip";
+
+            var withFallback = KaraokeFilenameParser.Parse(unmatched, new KaraokeFilenameParseOptions
+            {
+                Convention = FilenameNamingConvention.CustomTemplate,
+                CustomPattern = "{Artist} - {Title} ({DiscId})",
+                FallbackToAutoDetect = true
+            });
+            Assert.Equal("Queen", withFallback.Artist);
+            Assert.Equal("Bohemian Rhapsody", withFallback.Title);
+
+            var strict = KaraokeFilenameParser.Parse(unmatched, new KaraokeFilenameParseOptions
+            {
+                Convention = FilenameNamingConvention.CustomTemplate,
+                CustomPattern = "{Artist} - {Title} ({DiscId})",
+                FallbackToAutoDetect = false
+            });
+            Assert.Equal("Unknown Artist", strict.Artist);
+            Assert.Equal("Queen - Bohemian Rhapsody", strict.Title);
+        }
+
+        [Fact]
+        public void ValidateCustomPattern_RejectsInvalidTemplates()
+        {
+            Assert.NotNull(KaraokeFilenameParser.ValidateCustomPattern(""));
+            Assert.NotNull(KaraokeFilenameParser.ValidateCustomPattern("no tokens here"));
+            Assert.NotNull(KaraokeFilenameParser.ValidateCustomPattern("{Artist} - {UnknownToken}"));
+            Assert.NotNull(KaraokeFilenameParser.ValidateCustomPattern("{Artist} - {DiscId}"));
+            Assert.Null(KaraokeFilenameParser.ValidateCustomPattern("{Artist} - {Title}"));
+        }
     }
 }

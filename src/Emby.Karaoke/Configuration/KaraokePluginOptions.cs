@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Emby.Karaoke.Core.Library;
+using Emby.Karaoke.Core.Parsing;
 using Emby.Web.GenericEdit;
 using MediaBrowser.Model.Attributes;
 
@@ -8,7 +9,7 @@ namespace Emby.Karaoke.Configuration
     public sealed class KaraokePluginOptions : EditableOptionsBase
     {
         public static string PluginVersionString =>
-            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.10.0";
+            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.11.0";
 
         public override string EditorTitle => $"Emby Karaoke Settings (v{PluginVersionString})";
 
@@ -50,6 +51,23 @@ namespace Emby.Karaoke.Configuration
         [DisplayName("Library Folder Layout")]
         [Description("How songs are organized in Emby's Folders view: ByArtist (browse cleanly by Artist folders while Tags hold source collections, recommended), ByCategoryAndArtist, or PreserveSourceFolders.")]
         public MirrorLayoutMode LayoutMode { get; set; } = MirrorLayoutMode.ByArtist;
+
+        [DisplayName("Filename Naming Convention")]
+        [Description("Choose how your archive filenames are structured (default: Auto-Detect handles 'DiscID - Artist - Title', 'Artist - Title', 'Artist - Title - DiscID', 'Artist - Title [DiscID]', and '_-_' automatically). Pick a preset or select CustomTemplate to enter your own token pattern below.")]
+        public FilenameNamingConvention FilenameNamingConvention { get; set; } = FilenameNamingConvention.AutoDetect;
+
+        [DisplayName("Custom Naming Pattern (for CustomTemplate)")]
+        [Description("Used when Filename Naming Convention is set to CustomTemplate. Supported tokens: {Artist}, {Title}, {DiscId}, {Track}, {Ignore}, {Folder}. Examples: '{Artist} - {Title} ({DiscId})', '{DiscId}_{Artist}_{Title}', '{Track}. {Artist} - {Title}', '{Artist}/{Title}'.")]
+        public string CustomNamingPattern { get; set; } = string.Empty;
+
+        [DisplayName("Replace Underscores with Spaces in Artist & Title")]
+        [Description("Converts '_' to spaces in parsed artist names and song titles while keeping DiscIDs intact (useful for archives like 'The_Beatles - Hey_Jude.zip').")]
+        public bool ReplaceUnderscoresWithSpaces { get; set; } = false;
+
+        [DisplayName("Fallback to Auto-Detect on Unmatched Filenames")]
+        [Description("When using a specific naming preset or CustomTemplate, automatically fall back to Auto-Detect for any individual file that does not match the pattern.")]
+        [IsAdvanced]
+        public bool FallbackToAutoDetect { get; set; } = true;
 
         [DisplayName("Normalize 'Last, First' Artist Names")]
         [Description("Converts names such as 'Hollies, The' -> 'The Hollies' and 'Martin, Ricky' -> 'Ricky Martin' while preserving bands like 'Earth, Wind & Fire'.")]

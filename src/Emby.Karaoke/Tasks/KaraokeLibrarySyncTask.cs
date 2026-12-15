@@ -103,7 +103,11 @@ namespace Emby.Karaoke.Tasks
             var scanner = new KaraokeArchiveScanner();
             var scanOptions = new KaraokeScanOptions
             {
+                NamingConvention = options.FilenameNamingConvention,
+                CustomNamingPattern = options.CustomNamingPattern,
                 NormalizeLastNameFirst = options.NormalizeLastNameFirst,
+                ReplaceUnderscoresWithSpaces = options.ReplaceUnderscoresWithSpaces,
+                FallbackToAutoDetect = options.FallbackToAutoDetect,
                 ValidateZipArchivesOnScan = options.ValidateZipArchivesOnScan,
                 IncludeVideos = options.IncludeVideos,
                 IncludeZipCdg = options.IncludeZipCdg,
