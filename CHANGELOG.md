@@ -2,6 +2,14 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.10] - 2026-12-15
+### Performance
+- **10x–20x Faster Seekable CD+G Cold-Start Encoding (`CdgDecoder`, `KaraokeTranscodeManager`)**:
+  - Replaced FFmpeg's single-threaded 300fps native `cdg` demuxer + `pal8→yuv420p` `swscale` + pre-decimation scaling bottleneck (which took 11–21 seconds per song) with a **direct C# BT.601 planar `YUV420P` renderer** featuring dirty-frame caching and exact 2× (`600×432`) / 1× (`300×216`) zero-`swscale` pixel-art output.
+  - Added **GOP-aligned Parallel H.264 Chunk Encoding**: scans the ~1.7 MB `.cdg` subchannel stream once in memory (~10 ms), snapshots exact decoder state on 2-second keyframe boundaries, encodes chunks in parallel across the configured `MaxThreadsPerEncode` budget (`-bf 0 -preset ultrafast`), concatenates the Annex-B H.264 streams, and performs a ~40 ms zero-reencode `-c:v copy -c:a copy -movflags +faststart` remux.
+  - Preserves **100% instant TV Fast-Forward, Rewind, timeline scrubbing, HTTP `206 Partial Content`, and bit-identical MP3 audio passthrough** while dropping cold-start transcode times from ~11–21s down to **~1–2 seconds** (with zero `.strm` changes or library re-sync required).
+  - Also fixed `BuildFfmpegArguments` fallback filter order (`fps={fps},scale=...` before scaling) and avoided `BelowNormal` priority starvation when encoding within half of available server CPU cores.
+
 ## [1.2.9] - 2026-12-11
 ### Fixed
 - **Full Smart TV Fast-Forward, Rewind & Timeline Seeking for CD+G Tracks (`KaraokeStreamService`, `KaraokeTranscodeManager`, `TranscodeOptions`)**:

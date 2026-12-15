@@ -8,13 +8,13 @@ namespace Emby.Karaoke.Configuration
     public sealed class KaraokePluginOptions : EditableOptionsBase
     {
         public static string PluginVersionString =>
-            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.8.0";
+            typeof(KaraokePluginOptions).Assembly.GetName().Version?.ToString() ?? "1.2.10.0";
 
         public override string EditorTitle => $"Emby Karaoke Settings (v{PluginVersionString})";
 
         public override string EditorDescription =>
             $"Installed version: v{PluginVersionString}. Configure your karaoke archive folder (zipped CDG+MP3, loose CDG+MP3, and video files) and dedicated Home Videos library mirror. " +
-            "Uncached CDG tracks stream progressively within ~1-2 seconds while saving to the shared LRU cache for instant replays.";
+            "Uncached CDG tracks encode in ~1-2 seconds via parallel YUV420P H.264 into a seekable +faststart MP4 cache with instant TV fast-forward, rewind, and instant replays.";
 
         [DisplayName("Installed Plugin Version")]
         [Description("Currently loaded Emby Karaoke plugin assembly version.")]

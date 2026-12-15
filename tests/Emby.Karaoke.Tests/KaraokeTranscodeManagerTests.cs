@@ -44,6 +44,7 @@ namespace Emby.Karaoke.Tests
                 Assert.Contains("scale=1280:720:flags=neighbor", args);
                 Assert.Contains("-c:a copy", args);
                 Assert.DoesNotContain("-c:a aac", args);
+                Assert.Contains("fps=30,scale=1280:720:flags=neighbor", args);
                 Assert.Contains("-g 60 -keyint_min 30 ", args);
                 Assert.Contains("-movflags +faststart", args);
 
@@ -56,6 +57,22 @@ namespace Emby.Karaoke.Tests
             {
                 CultureInfo.CurrentCulture = prev;
             }
+        }
+
+        [Fact]
+        public void ComputeParallelEncodeLayout_ScalesWorkersWithinThreadBudget()
+        {
+            // Short clip -> single worker
+            Assert.Equal((1, 8), KaraokeTranscodeManager.ComputeParallelEncodeLayout(totalFrames: 180, fps: 15, maxThreadsPerEncode: 8, processorCount: 40));
+
+            // 4-minute song @ 15fps (3600 frames) with 8 threads on 40-core server -> 4 parallel chunks x 2 threads
+            Assert.Equal((4, 2), KaraokeTranscodeManager.ComputeParallelEncodeLayout(totalFrames: 3600, fps: 15, maxThreadsPerEncode: 8, processorCount: 40));
+
+            // 4-minute song with 16 threads -> 8 parallel chunks x 2 threads
+            Assert.Equal((8, 2), KaraokeTranscodeManager.ComputeParallelEncodeLayout(totalFrames: 3600, fps: 15, maxThreadsPerEncode: 16, processorCount: 40));
+
+            // Small 2-core NAS -> stays single worker
+            Assert.Equal((1, 4), KaraokeTranscodeManager.ComputeParallelEncodeLayout(totalFrames: 3600, fps: 15, maxThreadsPerEncode: 4, processorCount: 2));
         }
 
         [Fact]
