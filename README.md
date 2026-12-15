@@ -1,5 +1,7 @@
 # Emby Karaoke Plugin
 
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20Me%20a%20Coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/dexusno88316) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 An official-SDK, `.NET Standard 2.0` **Emby Server** plugin (built and verified on **Emby Server 4.10+**) that brings native karaoke library indexing and playback for **zipped `CD+G + MP3` (`.zip`)**, **loose `.cdg + .mp3` pairs**, and **native karaoke video files** to **every Emby client** (Smart TVs, Emby Web, Windows, macOS, iOS, Android, Roku, Apple TV, Shield) — with zero client modifications and zero clutter in Movies, TV Shows, Music, or Audiobooks.
 
 ![Emby Karaoke Library Preview](docs/karaoke-library-preview.png)
@@ -439,3 +441,4 @@ This is an independent, community-developed third-party plugin provided **"as is
 - **Maintenance & Updates:** Future updates will primarily be limited to **Emby compatibility updates and bug fixes**, as we consider the feature set complete with everything practical while maintaining full compatibility across all standard Emby clients.
 - **No Media Included:** This plugin does not include, host, or provide any karaoke songs or media — it only indexes and plays your own local karaoke files.
 - **License:** Released under the [MIT License](LICENSE).
+- **Support the Project:** Emby Karaoke is free and open source. If it adds fun to your home nights and you'd like to show your appreciation, you can [buy me a coffee on Ko-fi](https://ko-fi.com/dexusno88316).
