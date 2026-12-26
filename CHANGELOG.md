@@ -2,6 +2,12 @@
 
 All notable changes to **Emby Karaoke** are documented in this file.
 
+## [1.2.11.1] - 2026-12-26
+### Fixed
+- **Order-Independent ZIP Audio Selection (`KaraokeTranscodeManager`, `KaraokeArchiveScanner`)**:
+  - Hardened `ExtractCdgAndAudioFromZip` to prefer the audio file matching the `.cdg` entry's directory and filename stem (then same-directory audio, avoiding `stems/` subdirectories) instead of blindly taking the first audio entry in ZIP order. Ensures multi-track karaoke `.zip` archives (e.g., MFK packages with `stems/*.mp3`) always play the main mixed audio track even if re-zipped in arbitrary entry order.
+  - Skipped macOS `__MACOSX/` and `._*` AppleDouble metadata entries during both ZIP validation and extraction.
+
 ## [1.2.11] - 2026-12-15
 ### Added
 - **Configurable Filename Naming Conventions & Custom Pattern Templates (`FilenameNamingConvention`, `KaraokeFilenameParser`, `KaraokePluginOptions`)**:

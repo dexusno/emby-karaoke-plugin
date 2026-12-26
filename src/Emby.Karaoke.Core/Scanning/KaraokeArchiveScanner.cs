@@ -307,7 +307,15 @@ namespace Emby.Karaoke.Core.Scanning
 
                 foreach (var entry in archive.Entries)
                 {
-                    if (entry.Length <= 0)
+                    if (entry.Length <= 0 || string.IsNullOrWhiteSpace(entry.Name))
+                    {
+                        continue;
+                    }
+
+                    string normalized = (entry.FullName ?? entry.Name).Replace('\\', '/').TrimStart('/');
+                    if (entry.Name.StartsWith("._", StringComparison.Ordinal)
+                        || normalized.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase)
+                        || normalized.IndexOf("/__MACOSX/", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         continue;
                     }

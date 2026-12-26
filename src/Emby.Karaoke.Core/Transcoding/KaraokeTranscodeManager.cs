@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -1099,48 +1100,110 @@ namespace Emby.Karaoke.Core.Transcoding
                 outputMp4Path);
         }
 
-        private static (string CdgPath, string AudioPath) ExtractCdgAndAudioFromZip(string zipPath, string workDir)
+        public static (string CdgPath, string AudioPath) ExtractCdgAndAudioFromZip(string zipPath, string workDir)
         {
             if (!File.Exists(zipPath))
             {
                 throw new FileNotFoundException("Karaoke zip archive not found.", zipPath);
             }
 
-            string cdgPath = null;
-            string audioPath = null;
-
             using var archive = ZipFile.OpenRead(zipPath);
+            var validEntries = new List<(ZipArchiveEntry Entry, string Dir, int Depth, string Stem, string Ext, int Index)>();
+            int index = 0;
             foreach (ZipArchiveEntry entry in archive.Entries)
             {
                 if (entry.Length <= 0 || string.IsNullOrWhiteSpace(entry.Name))
                 {
+                    index++;
                     continue;
                 }
 
-                string ext = Path.GetExtension(entry.Name);
-                if (cdgPath == null && ext.Equals(".cdg", StringComparison.OrdinalIgnoreCase))
+                string normalized = (entry.FullName ?? entry.Name).Replace('\\', '/').TrimStart('/');
+                if (IsMacOsMetadataEntry(normalized, entry.Name))
                 {
-                    cdgPath = Path.Combine(workDir, "track.cdg");
-                    entry.ExtractToFile(cdgPath, overwrite: true);
-                }
-                else if (audioPath == null && KaraokeArchiveScanner.SupportedCompanionAudioExtensions.Any(e => ext.Equals(e, StringComparison.OrdinalIgnoreCase)))
-                {
-                    audioPath = Path.Combine(workDir, "track" + ext.ToLowerInvariant());
-                    entry.ExtractToFile(audioPath, overwrite: true);
+                    index++;
+                    continue;
                 }
 
-                if (cdgPath != null && audioPath != null)
+                int lastSlash = normalized.LastIndexOf('/');
+                string dir = lastSlash >= 0 ? normalized.Substring(0, lastSlash) : string.Empty;
+                int depth = 0;
+                for (int i = 0; i < normalized.Length; i++)
                 {
-                    break;
+                    if (normalized[i] == '/')
+                    {
+                        depth++;
+                    }
                 }
+
+                string ext = Path.GetExtension(entry.Name);
+                string stem = Path.GetFileNameWithoutExtension(entry.Name);
+                validEntries.Add((entry, dir, depth, stem, ext, index));
+                index++;
             }
 
-            if (cdgPath == null || audioPath == null)
+            var cdgCandidate = validEntries
+                .Where(x => x.Ext.Equals(".cdg", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(x => x.Depth)
+                .ThenBy(x => x.Index)
+                .FirstOrDefault();
+
+            if (cdgCandidate.Entry == null)
             {
                 throw new InvalidDataException($"Zip archive '{Path.GetFileName(zipPath)}' does not contain both a .cdg and audio file.");
             }
 
+            var audioCandidate = validEntries
+                .Where(x => KaraokeArchiveScanner.SupportedCompanionAudioExtensions.Any(e => x.Ext.Equals(e, StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(x => ScoreCompanionAudioEntry(x.Dir, x.Stem, cdgCandidate.Dir, cdgCandidate.Stem))
+                .ThenBy(x => x.Depth)
+                .ThenBy(x => x.Index)
+                .FirstOrDefault();
+
+            if (audioCandidate.Entry == null)
+            {
+                throw new InvalidDataException($"Zip archive '{Path.GetFileName(zipPath)}' does not contain both a .cdg and audio file.");
+            }
+
+            string cdgPath = Path.Combine(workDir, "track.cdg");
+            cdgCandidate.Entry.ExtractToFile(cdgPath, overwrite: true);
+
+            string audioPath = Path.Combine(workDir, "track" + audioCandidate.Ext.ToLowerInvariant());
+            audioCandidate.Entry.ExtractToFile(audioPath, overwrite: true);
+
             return (cdgPath, audioPath);
+        }
+
+        private static bool IsMacOsMetadataEntry(string normalizedFullName, string entryName)
+        {
+            return entryName.StartsWith("._", StringComparison.Ordinal)
+                || normalizedFullName.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase)
+                || normalizedFullName.IndexOf("/__MACOSX/", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static int ScoreCompanionAudioEntry(string audioDir, string audioStem, string cdgDir, string cdgStem)
+        {
+            bool sameDir = string.Equals(audioDir, cdgDir, StringComparison.OrdinalIgnoreCase);
+            bool sameStem = string.Equals(audioStem, cdgStem, StringComparison.OrdinalIgnoreCase);
+            if (sameDir && sameStem)
+            {
+                return 0;
+            }
+
+            if (sameStem)
+            {
+                return 1;
+            }
+
+            if (sameDir)
+            {
+                return 2;
+            }
+
+            bool isStemSubdir = audioDir.Equals("stems", StringComparison.OrdinalIgnoreCase)
+                || audioDir.StartsWith("stems/", StringComparison.OrdinalIgnoreCase)
+                || audioDir.IndexOf("/stems/", StringComparison.OrdinalIgnoreCase) >= 0;
+            return isStemSubdir ? 4 : 3;
         }
 
         private static async Task RunFfmpegAsync(string ffmpegPath, string arguments, int timeoutSeconds, bool lowerPriority = true)

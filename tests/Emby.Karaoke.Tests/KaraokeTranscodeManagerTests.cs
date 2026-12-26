@@ -1,7 +1,9 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Karaoke.Core.Models;
@@ -205,6 +207,61 @@ namespace Emby.Karaoke.Tests
             var cachedHandle = await mgr.OpenStreamOrCacheAsync(track, CancellationToken.None);
             Assert.True(cachedHandle.IsCachedFile);
             Assert.True(File.Exists(cachedHandle.CachedFilePath));
+        }
+
+        [Fact]
+        public void ExtractCdgAndAudioFromZip_PrefersCdgMatchingRootAudioOverEarlierStemsAndMacOsJunk()
+        {
+            string zipPath = Path.Combine(_cacheDir, "repacked_mfk.zip");
+            string extractDir = Path.Combine(_cacheDir, "extract_mfk");
+            Directory.CreateDirectory(extractDir);
+
+            using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                // Intentionally place macOS junk and stems/* BEFORE the real root audio + cdg
+                WriteZipEntry(archive, "__MACOSX/._MFK0001 - Test - Song.mp3", "MACOS-JUNK-AUDIO");
+                WriteZipEntry(archive, "__MACOSX/._MFK0001 - Test - Song.cdg", "MACOS-JUNK-CDG");
+                WriteZipEntry(archive, "stems/backing.mp3", "STEM-BACKING");
+                WriteZipEntry(archive, "stems/music.mp3", "STEM-MUSIC");
+                WriteZipEntry(archive, "stems/vocal1.mp3", "STEM-VOCAL1");
+                WriteZipEntry(archive, "syng-mfk.json", "{\"format\":\"mfk\"}");
+                WriteZipEntry(archive, "MFK0001 - Test - Song.cdg", "REAL-CDG-DATA");
+                WriteZipEntry(archive, "MFK0001 - Test - Song.mp3", "REAL-MIXED-MP3");
+            }
+
+            var (cdgPath, audioPath) = KaraokeTranscodeManager.ExtractCdgAndAudioFromZip(zipPath, extractDir);
+
+            Assert.Equal("REAL-CDG-DATA", File.ReadAllText(cdgPath, Encoding.UTF8));
+            Assert.Equal("REAL-MIXED-MP3", File.ReadAllText(audioPath, Encoding.UTF8));
+            Assert.EndsWith(".mp3", audioPath, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void ExtractCdgAndAudioFromZip_PrefersSameDirRootAudioWhenFilenamesDiffer()
+        {
+            string zipPath = Path.Combine(_cacheDir, "mismatched_names_mfk.zip");
+            string extractDir = Path.Combine(_cacheDir, "extract_mismatch");
+            Directory.CreateDirectory(extractDir);
+
+            using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                WriteZipEntry(archive, "stems/backing.mp3", "STEM-BACKING");
+                WriteZipEntry(archive, "stems/music.mp3", "STEM-MUSIC");
+                WriteZipEntry(archive, "karaoke_graphics.cdg", "REAL-CDG-DATA");
+                WriteZipEntry(archive, "mixed_track.mp3", "ROOT-MIXED-MP3");
+            }
+
+            var (cdgPath, audioPath) = KaraokeTranscodeManager.ExtractCdgAndAudioFromZip(zipPath, extractDir);
+
+            Assert.Equal("REAL-CDG-DATA", File.ReadAllText(cdgPath, Encoding.UTF8));
+            Assert.Equal("ROOT-MIXED-MP3", File.ReadAllText(audioPath, Encoding.UTF8));
+        }
+
+        private static void WriteZipEntry(ZipArchive archive, string entryName, string content)
+        {
+            var entry = archive.CreateEntry(entryName);
+            using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+            writer.Write(content);
         }
 
         public void Dispose()
